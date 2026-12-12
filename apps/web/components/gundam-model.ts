@@ -91,7 +91,7 @@ export function poseGundam(root:THREE.Group,unit:Trex,time:number,dt:number,soli
  if(saber.visible){arms[1].rotation.set(.45+wind*.55,-.20+strike*.70,-.10-strike*.30);elbows[1].rotation.x=.30;saber.rotation.x=-strike*1.65;arms[0].rotation.x=.3+wind*.25;}
  if(unit.hp<=0){
   if(rig.groundAt!==unit.deadAt){rig.groundAt=unit.deadAt;rig.ground=supportingPlane(unit,solids);}const {point,normal}=rig.ground as ReturnType<typeof supportingPlane>,fall=THREE.MathUtils.smoothstep((time-unit.deadAt)/1000,0,1.2),pivot=new THREE.Vector3(0,1.65,0);
-  head.rotation.set(fall*.15,0,fall*.12);for(let i=0;i<2;i++){legs[i].rotation.set(fall*.25,0,(i===0?-1:1)*fall*.08);knees[i].rotation.x=fall*.55;feet[i].rotation.x=-fall*.3;arms[i].rotation.set(fall*.2,0,(i===0?1:-1)*fall*.12);elbows[i].rotation.x=fall*.4;}
+  head.rotation.set(fall*.15,0,fall*.12);for(let i=0;i<2;i++){legs[i].position.y=1.70;legs[i].rotation.set(-fall*.25,0,(i===0?-1:1)*fall*.035);knees[i].rotation.x=fall*.02;feet[i].rotation.x=-fall*(Math.PI/2-.23);arms[i].rotation.set(fall*.2,0,(i===0?1:-1)*fall*.12);elbows[i].rotation.x=fall*.4;}
   const localNormal=normal.clone().applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()).invert()),tilt=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),localNormal);body.quaternion.identity().slerp(tilt,fall).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),fall*Math.PI/2));body.position.copy(pivot).sub(pivot.clone().applyQuaternion(body.quaternion));body.position.y+=(.008-clearance(body,point,normal))/normal.y;if(fall===1)rig.settledAt=unit.deadAt;
  }else{rig.settledAt=undefined;rig.groundAt=undefined;}
  root.updateWorldMatrix(true,true);
