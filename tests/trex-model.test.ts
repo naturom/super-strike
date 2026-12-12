@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import {WorldArt,disposeGroup} from '../apps/web/components/world';
 import {buildTrex,poseTrex,TrexModels} from '../apps/web/components/trex-model';
 import type {Solid,Trex} from '@sirocco/shared';
-function visibleBounds(root:THREE.Object3D){const bounds=new THREE.Box3(),v=new THREE.Vector3();root.updateWorldMatrix(true,true);root.traverseVisible(o=>{if(!(o instanceof THREE.Mesh))return;const p=o.geometry.attributes.position;for(let i=0;i<p.count;i++)bounds.expandByPoint(v.fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld));});return bounds;}
 test('RX-78-2 retains articulated armour, V-fin, shield, saber and grounded animated limbs',()=>{
  const before=globalThis.document,ctx=new Proxy({},{get:()=>()=>{}});globalThis.document={createElement:()=>({getContext:()=>ctx})} as unknown as Document;
  const art=Object.create(WorldArt.prototype) as WorldArt;art.materials=[];art.textures=[];
@@ -15,7 +14,7 @@ test('RX-78-2 retains articulated armour, V-fin, shield, saber and grounded anim
   for(let i=0;i<90;i++){model.position.z-=.04;poseTrex(model,t,i*16,1/60);for(const side of [-1,1]){const foot=new THREE.Box3().setFromObject(model.getObjectByName(`gundam-foot-${side}`)!,true);assert.ok(foot.min.y>-.045,'armoured feet must not sink through the street during walking');}}assert.ok(Math.abs(model.getObjectByName('gundam-left-leg')!.rotation.x)>.01);
   model.position.set(0,0,0);
   t.state='attack';t.attackAt=1000;poseTrex(model,t,1300,1/60);assert.ok(model.getObjectByName('gundam-beam-saber')!.visible);assert.equal(model.getObjectByName('gundam-beam-rifle')!.visible,false);assert.ok(Math.abs(model.getObjectByName('gundam-right-arm')!.rotation.x)>.7);
-  t.hp=0;t.state='dead';t.deadAt=1500;poseTrex(model,t,3000,1/60);assert.ok(Math.abs(new THREE.Box3().setFromObject(model,true).min.y-.008)<.001,'a settled corpse must touch the ground, not merely stay above it');assert.ok(Math.abs(model.getObjectByName('gundam-body')!.rotation.x-Math.PI/2)<1e-6);assert.ok(visibleBounds(model).max.y<1.3,'the shield must not prop the destroyed torso above the road');disposeGroup(model);
+  t.hp=0;t.state='dead';t.deadAt=1500;poseTrex(model,t,3000,1/60);assert.ok(Math.abs(new THREE.Box3().setFromObject(model,true).min.y-.008)<.001,'a settled corpse must touch the ground, not merely stay above it');assert.ok(Math.abs(model.getObjectByName('gundam-body')!.rotation.x-Math.PI/2)<1e-6);assert.ok(model.getObjectByName('gundam-head')!.getWorldPosition(new THREE.Vector3()).y<.95,'the shield must not prop the destroyed torso above the road');disposeGroup(model);
   const scene=new THREE.Scene(),models=new TrexModels(art,scene),camera=new THREE.PerspectiveCamera();models.update([{...t,hp:450,state:'hunt'}],3100,.016,camera,()=>{});assert.equal(scene.children.length,1);models.update([],3200,.016,camera,()=>{});assert.equal(scene.children.length,0);models.clear();
  }finally{art.destroy();globalThis.document=before;}
 });
