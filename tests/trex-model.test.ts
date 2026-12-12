@@ -4,21 +4,23 @@ import * as THREE from 'three';
 import {WorldArt,disposeGroup} from '../apps/web/components/world';
 import {buildTrex,poseTrex,TrexModels} from '../apps/web/components/trex-model';
 import type {Solid,Trex} from '@sirocco/shared';
-test('the creature retains animated jaw/limbs/tail, grounded feet and a finite collapsing body',()=>{
+function visibleBounds(root:THREE.Object3D){const bounds=new THREE.Box3(),v=new THREE.Vector3();root.updateWorldMatrix(true,true);root.traverseVisible(o=>{if(!(o instanceof THREE.Mesh))return;const p=o.geometry.attributes.position;for(let i=0;i<p.count;i++)bounds.expandByPoint(v.fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld));});return bounds;}
+test('RX-78-2 retains articulated armour, V-fin, shield, saber and grounded animated limbs',()=>{
  const before=globalThis.document,ctx=new Proxy({},{get:()=>()=>{}});globalThis.document={createElement:()=>({getContext:()=>ctx})} as unknown as Document;
  const art=Object.create(WorldArt.prototype) as WorldArt;art.materials=[];art.textures=[];
  try{
-  const model=buildTrex(art),t:Trex={id:'trex-1',x:0,y:0,z:0,hp:1000,yaw:0,state:'roam',targetId:null,attackAt:0,deadAt:0};for(const name of ['trex-jaw','trex-head','trex-neck','trex-left-leg','trex-right-leg','trex-tail-5'])assert.ok(model.getObjectByName(name));
-  poseTrex(model,t,0,1/60);const bounds=new THREE.Box3().setFromObject(model,true);assert.ok(bounds.max.y>3.3&&bounds.max.y<3.8);assert.ok(bounds.min.y>-.05&&bounds.min.y<.10);assert.ok(bounds.max.z-bounds.min.z>6);
-  let meshes=0;model.traverse(o=>{if(o instanceof THREE.Mesh){meshes++;for(const a of ['position','normal'])assert.ok(Array.from(o.geometry.attributes[a].array).every(Number.isFinite));}});assert.ok(meshes<55,'rigid detail should batch into a bounded number of draws');
-  for(let i=0;i<20;i++){model.position.x+=.05;poseTrex(model,t,i*16,1/60);}assert.ok(Math.abs(model.getObjectByName('trex-left-leg')!.rotation.x)>.01);
-  t.state='attack';t.attackAt=1000;poseTrex(model,t,1300,1/60);assert.ok(Math.abs(model.getObjectByName('trex-jaw')!.rotation.x)>.4);
-  t.hp=0;t.state='dead';t.deadAt=1500;poseTrex(model,t,3000,1/60);assert.ok(Math.abs(new THREE.Box3().setFromObject(model,true).min.y-.008)<.001,'a settled corpse must touch the ground, not merely stay above it');assert.ok(Math.abs(model.getObjectByName('trex-body')!.rotation.z-Math.PI/2)<1e-6);disposeGroup(model);
+  const model=buildTrex(art),t:Trex={id:'trex-1',x:0,y:0,z:0,hp:1000,yaw:0,state:'roam',targetId:null,attackAt:0,deadAt:0};for(const name of ['gundam-head','gundam-v-fin','gundam-left-leg','gundam-right-leg','gundam-shield','gundam-beam-rifle','gundam-beam-saber'])assert.ok(model.getObjectByName(name));
+  poseTrex(model,t,0,1/60);const bounds=new THREE.Box3().setFromObject(model,true);assert.ok(bounds.max.y>3.3&&bounds.max.y<3.8);assert.ok(bounds.min.y>-.05&&bounds.min.y<.10);assert.ok(bounds.max.z-bounds.min.z<2.8);
+  let meshes=0;model.traverse(o=>{if(o instanceof THREE.Mesh){meshes++;for(const a of ['position','normal'])assert.ok(Array.from(o.geometry.attributes[a].array).every(Number.isFinite));}});assert.ok(meshes<90,'rigid detail should batch into a bounded number of draws');
+  for(let i=0;i<90;i++){model.position.z-=.04;poseTrex(model,t,i*16,1/60);for(const side of [-1,1]){const foot=new THREE.Box3().setFromObject(model.getObjectByName(`gundam-foot-${side}`)!,true);assert.ok(foot.min.y>-.045,'armoured feet must not sink through the street during walking');}}assert.ok(Math.abs(model.getObjectByName('gundam-left-leg')!.rotation.x)>.01);
+  model.position.set(0,0,0);
+  t.state='attack';t.attackAt=1000;poseTrex(model,t,1300,1/60);assert.ok(model.getObjectByName('gundam-beam-saber')!.visible);assert.equal(model.getObjectByName('gundam-beam-rifle')!.visible,false);assert.ok(Math.abs(model.getObjectByName('gundam-right-arm')!.rotation.x)>.7);
+  t.hp=0;t.state='dead';t.deadAt=1500;poseTrex(model,t,3000,1/60);assert.ok(Math.abs(new THREE.Box3().setFromObject(model,true).min.y-.008)<.001,'a settled corpse must touch the ground, not merely stay above it');assert.ok(Math.abs(model.getObjectByName('gundam-body')!.rotation.x-Math.PI/2)<1e-6);assert.ok(visibleBounds(model).max.y<1.3,'the shield must not prop the destroyed torso above the road');disposeGroup(model);
   const scene=new THREE.Scene(),models=new TrexModels(art,scene),camera=new THREE.PerspectiveCamera();models.update([{...t,hp:450,state:'hunt'}],3100,.016,camera,()=>{});assert.equal(scene.children.length,1);models.update([],3200,.016,camera,()=>{});assert.equal(scene.children.length,0);models.clear();
  }finally{art.destroy();globalThis.document=before;}
 });
 
-test('T-rex corpses settle against raised roads and slopes at every facing and stay fixed after interpolation',()=>{
+test('Gundam wrecks settle against raised roads and slopes at every facing and stay fixed after interpolation',()=>{
  const before=globalThis.document,ctx=new Proxy({},{get:()=>()=>{}});globalThis.document={createElement:()=>({getContext:()=>ctx})} as unknown as Document;
  const art=Object.create(WorldArt.prototype) as WorldArt;art.materials=[];art.textures=[];
  try{
@@ -32,11 +34,11 @@ test('T-rex corpses settle against raised roads and slopes at every facing and s
     model.traverseVisible(part=>{if(!(part instanceof THREE.Mesh))return;const p=part.geometry.attributes.position;for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i).applyMatrix4(part.matrixWorld).sub(new THREE.Vector3(0,3,0));clearance=Math.min(clearance,v.dot(normal));}});
     assert.ok(Math.abs(clearance-.008)<.001,`${axis??'flat'}, yaw ${yaw}, ${elapsed}ms: body clearance ${clearance}`);
    }
-   const body=model.getObjectByName('trex-body')!,at=body.position.clone(),rotation=body.quaternion.clone();poseTrex(model,t,4500,1/60,[floor]);assert.ok(at.equals(body.position)&&rotation.equals(body.quaternion),'settled corpses must not keep moving');disposeGroup(model);
+   const body=model.getObjectByName('gundam-body')!,at=body.position.clone(),rotation=body.quaternion.clone();poseTrex(model,t,4500,1/60,[floor]);assert.ok(at.equals(body.position)&&rotation.equals(body.quaternion),'settled corpses must not keep moving');disposeGroup(model);
   }
   const scene=new THREE.Scene(),models=new TrexModels(art,scene),camera=new THREE.PerspectiveCamera(),t:Trex={id:'trex-network',x:0,y:3,z:0,hp:1000,yaw:0,state:'roam',targetId:null,attackAt:0,deadAt:0};
   models.update([t],0,.016,camera,()=>{});Object.assign(t,{x:1,y:3.2,z:1,yaw:1,hp:0,state:'dead',deadAt:1000});
-  models.update([t],2300,.016,camera,()=>{});const body=scene.children[0].getObjectByName('trex-body')!,at=body.getWorldPosition(new THREE.Vector3());models.update([t],2400,.016,camera,()=>{});
+  models.update([t],2300,.016,camera,()=>{});const body=scene.children[0].getObjectByName('gundam-body')!,at=body.getWorldPosition(new THREE.Vector3());models.update([t],2400,.016,camera,()=>{});
   assert.ok(at.equals(body.getWorldPosition(new THREE.Vector3())),'death must finish position/yaw interpolation before caching ground contact');models.clear();
  }finally{art.destroy();globalThis.document=before;}
 });

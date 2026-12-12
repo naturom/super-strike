@@ -21,7 +21,7 @@ export {SCOUT_TOWER,scoutTowerRoute} from './scout-tower';
 export {FALL_DAMAGE,fallDamage} from './fall-damage';
 export {GRENADE_THROW,GRENADE_BLAST,grenadeBlastDamage,grenadeThrowProgress,grenadeReleased,type GrenadeThrow} from './grenade-throw';
 export {DOG_RULES,rayDog,type Dog} from './dogs';
-export {TREX_RULES,TREX_HIT_VOLUMES,rayTrex,type Trex} from './trex';
+export {GUNDAM_NAME,TREX_RULES,TREX_HIT_VOLUMES,rayTrex,type Trex} from './trex';
 export type Team = 'red' | 'blue';
 export const TEAMS={red:{name:'Team A',avatar:'ironman',character:'Iron Man'},blue:{name:'Team B',avatar:'ultraman',character:'Ultraman'}} as const satisfies Record<Team,{name:string;avatar:AvatarId;character:string}>;
 export type TeamAvatars=Readonly<Record<Team,AvatarId>>;

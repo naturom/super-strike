@@ -4,7 +4,7 @@ import {flowerPickupIds} from './flower-guns';
 import {TrexSimulation} from './trex-simulation';
 import {PLAYER_HEALTH,DEFAULT_TEAM_AVATARS,validTeamAvatars,type TeamAvatars,GRENADE_THROW,GRENADE_BLAST,grenadeBlastDamage,freshAmmo,isSidearm} from '@sirocco/shared';
 import {randomUUID} from 'node:crypto';
-import {DOG_RULES,rayDog,type Dog,DT,NEXT_GAME_COUNTDOWN_MS,BOMB_RESULT_DELAY_MS,TREX_RULES,rayTrex,type Trex,RESPAWN_MS,IMPACT_RULES,impactTarget,type ImpactMark,RADIUS,fallDamage,groundAt,fullySubmerged,WATER_RULES,TEAMS,sprayTarget,type Spray,BOMB_RULES,plantSite,canReachBomb,footprint,solidTop,intersects,ROUND_MS,WIN_SCORE,MAPS,DEFAULT_MAP,WEAPONS,KNIFE,isGun,direction,move,neutralInput,rayBox,rayPlayer,type HitZone,wallDistance,heightOf,eyeOf,eyePosition,nearestPickup,type Input,type Player,type Snapshot,type CombatEvent,type Solid,type Team,type MapId,type Pickup,type Grenade,type Equipment,type Vec3,type GameMode,type BombState} from '@sirocco/shared';
+import {DOG_RULES,rayDog,type Dog,DT,NEXT_GAME_COUNTDOWN_MS,BOMB_RESULT_DELAY_MS,GUNDAM_NAME,TREX_RULES,rayTrex,type Trex,RESPAWN_MS,IMPACT_RULES,impactTarget,type ImpactMark,RADIUS,fallDamage,groundAt,fullySubmerged,WATER_RULES,TEAMS,sprayTarget,type Spray,BOMB_RULES,plantSite,canReachBomb,footprint,solidTop,intersects,ROUND_MS,WIN_SCORE,MAPS,DEFAULT_MAP,WEAPONS,KNIFE,isGun,direction,move,neutralInput,rayBox,rayPlayer,type HitZone,wallDistance,heightOf,eyeOf,eyePosition,nearestPickup,type Input,type Player,type Snapshot,type CombatEvent,type Solid,type Team,type MapId,type Pickup,type Grenade,type Equipment,type Vec3,type GameMode,type BombState} from '@sirocco/shared';
 export class Simulation {
   players=new Map<string,Player>();
   queues=new Map<string,Input[]>();
@@ -205,14 +205,14 @@ export class Simulation {
       this.dropGuns(victim);
       this.waterExposure.delete(victim.id);this.dropBomb(victim.id);victim.deaths++;victim.respawnAt=this.time+RESPAWN_MS;victim.death={at:this.time,from:{...from},vy:victim.vy,crouched:victim.crouched};victim.reloadUntil=0;victim.scope=undefined;victim.grenadeThrow=undefined;
       const killer=this.players.get(attacker.id);if(victim.team!==attacker.team){if(killer)killer.kills++;if(this.mode==='deathmatch')this.scores[attacker.team]++;}
-      this.emit('kill',attacker,weapon,from,victim,{target:victim.id,name:cause==='trex'?'T-REX':killer?.name??'Departed player',victim:victim.name,victimTeam:victim.team,hitZone,cause});
+      this.emit('kill',attacker,weapon,from,victim,{target:victim.id,name:cause==='trex'?GUNDAM_NAME:killer?.name??'Departed player',victim:victim.name,victimTeam:victim.team,hitZone,cause});
       if(this.mode==='deathmatch'&&this.scores[attacker.team]>=WIN_SCORE)this.finish();
     }
   }
   damageTrex(trex:Trex,amount:number,attacker:{id:string;team:Team;name?:string},weapon:Equipment,from:Vec3,hitZone?:HitZone){
     if(this.phase!=='playing'||trex.hp<=0)return;const dealt=Math.min(trex.hp,Math.max(0,Math.round(amount)));if(!dealt)return;trex.hp-=dealt;
     this.emit('damage',attacker,weapon,from,{x:trex.x,y:trex.y+2.2,z:trex.z},{target:trex.id,damage:dealt,hp:trex.hp,hitZone});
-    if(!trex.hp){trex.state='dead';trex.deadAt=this.time;trex.targetId=null;this.emit('trexDeath',attacker,weapon,trex,trex,{target:trex.id,name:attacker.name??this.players.get(attacker.id)?.name??(weapon==='bomb'?`${TEAMS[attacker.team].name} C4`:'Player'),victim:'T-REX',hitZone});}
+    if(!trex.hp){trex.state='dead';trex.deadAt=this.time;trex.targetId=null;this.emit('trexDeath',attacker,weapon,trex,trex,{target:trex.id,name:attacker.name??this.players.get(attacker.id)?.name??(weapon==='bomb'?`${TEAMS[attacker.team].name} C4`:'Player'),victim:GUNDAM_NAME,hitZone});}
   }
   damageDog(dog:Dog,amount:number,attacker:{id:string;team:Team},weapon:Equipment,from:Vec3,hitZone?:HitZone){
     if(this.phase!=='playing'||dog.hp<=0||attacker.team===dog.team)return;const dealt=Math.min(dog.hp,Math.max(0,Math.round(amount)));if(!dealt)return;dog.hp-=dealt;

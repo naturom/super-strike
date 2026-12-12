@@ -34,26 +34,32 @@ test('navigation routes around cover, cannot cross walls, and rejects covered sp
 test('creatures roam without players, hunt both teams and can kill their summoner without awarding points',()=>{
  const first=fixture(),t=summon(first.s,first.p),start={x:t.x,z:t.z};first.p.connected=false;for(let i=0;i<180;i++)first.s.step();assert.equal(t.state,'roam');assert.ok(Math.hypot(t.x-start.x,t.z-start.z)>1,'idle creatures must wander');
  for(const team of ['red','blue'] as const){const {s,p}=fixture(),other=s.add('b','Opponent');Object.assign(other,{x:20,y:0,z:20,protectedUntil:0});const trex=summon(s,p),victim=team==='red'?p:other;Object.assign(victim,{x:trex.x,y:0,z:trex.z+5,protectedUntil:0});if(team==='blue')p.x=20;
-  const events:CombatEvent[]=[];for(let i=0;i<240&&victim.hp>0;i++){s.step();events.push(...s.events);}assert.equal(victim.hp,0,`${team}: dinosaur must hunt and kill this team`);assert.equal(victim.deaths,1);assert.equal(events.find(e=>e.type==='kill')?.cause,'trex');assert.equal(events.find(e=>e.type==='kill')?.name,'T-REX');assert.deepEqual(s.scores,{red:0,blue:0});assert.ok([...s.players.values()].every(p=>p.kills===0));
+  const events:CombatEvent[]=[];for(let i=0;i<240&&victim.hp>0;i++){s.step();events.push(...s.events);}assert.equal(victim.hp,0,`${team}: Gundam must hunt and kill this team`);assert.equal(victim.deaths,1);assert.equal(events.find(e=>e.type==='kill')?.cause,'trex');assert.equal(events.find(e=>e.type==='kill')?.name,'RX-78-2');assert.deepEqual(s.scores,{red:0,blue:0});assert.ok([...s.players.values()].every(p=>p.kills===0));
  }
 });
 test('bites respect cover, height and the existing spawn protection',()=>{
  const {s,p}=fixture(),t=summon(s,p);Object.assign(t,{x:0,z:0});Object.assign(p,{x:0,y:0,z:2,protectedUntil:1e9});assert.equal(s.wildlife.canBite(t,p),true);for(let i=0;i<100;i++)s.step();assert.equal(p.hp,100);
  s.solids=[{x:0,y:2,z:1,w:8,h:4,d:.3,kind:'wall'}];assert.equal(s.wildlife.canBite(t,p),false);s.solids=[];p.y=6;assert.equal(s.wildlife.canBite(t,p),false);
 });
-test('gunfire and knives can kill a creature; dinosaur headshots hurt without an instant 1000-HP kill',()=>{
- for(const team of ['red','blue'] as const){const {s,p}=fixture(),shooter=team==='red'?p:s.add('b','Other');Object.assign(shooter,{x:0,y:0,z:10,yaw:0,pitch:0,protectedUntil:0});const t=summon(s,p);Object.assign(t,{x:0,y:0,z:0,yaw:0});if(shooter!==p)p.x=10;s.fire(shooter);assert.ok(t.hp<1000&&t.hp>=950);assert.equal(s.impacts.length,0,'creature hits must not leave a wall mark behind the body');
+test('gunfire and knives can kill a creature; Gundam headshots hurt without an instant 1000-HP kill',()=>{
+ for(const team of ['red','blue'] as const){const {s,p}=fixture(),shooter=team==='red'?p:s.add('b','Other');Object.assign(shooter,{x:0,y:0,z:10,yaw:0,pitch:0,protectedUntil:0});const t=summon(s,p);Object.assign(t,{x:0,y:0,z:0,yaw:0});shooter.pitch=Math.atan2(2.6-1.6,10);if(shooter!==p)p.x=10;s.fire(shooter);assert.ok(t.hp<1000&&t.hp>=950);assert.equal(s.impacts.length,0,'creature hits must not leave a wall mark behind the body');
   while(t.hp>0)s.fire(shooter);assert.equal(t.hp,0);assert.equal(t.state,'dead');assert.equal(shooter.kills,0);assert.deepEqual(s.scores,{red:0,blue:0});assert.equal(s.events.filter(e=>e.type==='trexDeath').length,1);
  }
- const {s,p}=fixture(),t=summon(s,p);Object.assign(t,{x:0,y:0,z:0,yaw:Math.PI});Object.assign(p,{x:0,y:0,z:8,pitch:Math.atan2(3.12-1.6,8-1.8),weapon:'marksman',ammo:{...p.ammo,marksman:8}});s.fire(p);assert.equal(t.hp,860);assert.equal(s.events.at(-1)?.hitZone,'head');
- p.weapon='knife';p.x=0;p.z=t.z+1.7;p.pitch=0;const hp=t.hp;s.fire(p);assert.ok(t.hp<hp);
+ const {s,p}=fixture(),t=summon(s,p);Object.assign(t,{x:0,y:0,z:0,yaw:Math.PI});Object.assign(p,{x:0,y:0,z:8,pitch:Math.atan2(3.29-1.6,8),weapon:'marksman',ammo:{...p.ammo,marksman:8}});s.fire(p);assert.equal(t.hp,860);assert.equal(s.events.at(-1)?.hitZone,'head');
+ p.weapon='knife';p.x=0;p.z=t.z+1.7;p.pitch=Math.atan2(2.6-1.6,1.7);const hp=t.hp;s.fire(p);assert.ok(t.hp<hp);
 });
 test('nearest creature occludes players behind it, and walls block shots at creatures',()=>{
- const {s,p}=fixture(),b=s.add('b','Behind'),t=summon(s,p);Object.assign(t,{x:0,y:0,z:0});Object.assign(b,{x:0,y:0,z:-5,protectedUntil:0});s.fire(p);assert.equal(b.hp,100);assert.ok(t.hp<1000);
+ const {s,p}=fixture(),b=s.add('b','Behind'),t=summon(s,p);Object.assign(t,{x:0,y:0,z:0});Object.assign(b,{x:0,y:1.5,z:-5,protectedUntil:0});p.pitch=Math.atan2(2.6-1.6,10);s.fire(p);assert.equal(b.hp,100);assert.ok(t.hp<1000);
  t.hp=1000;s.solids=[{x:0,y:3,z:5,w:6,h:6,d:.3,kind:'wall'}];s.fire(p);assert.equal(t.hp,1000);assert.equal(s.impacts.length,1);
 });
 test('oriented hit volumes follow the head and body instead of a giant enclosing box',()=>{
- const t:Trex={id:'trex-1',x:0,y:0,z:0,yaw:0,hp:1000,state:'roam',targetId:null,attackAt:0,deadAt:0};assert.equal(rayTrex({x:0,y:3.12,z:-8},{x:0,y:0,z:1},t)?.zone,'head');assert.equal(rayTrex({x:2,y:3.12,z:-8},{x:0,y:0,z:1},t),null);t.yaw=Math.PI/2;assert.equal(rayTrex({x:-8,y:3.12,z:0},{x:1,y:0,z:0},t)?.zone,'head');
+ const t:Trex={id:'trex-1',x:0,y:0,z:0,yaw:0,hp:1000,state:'roam',targetId:null,attackAt:0,deadAt:0};assert.equal(rayTrex({x:0,y:3.29,z:-8},{x:0,y:0,z:1},t)?.zone,'head');assert.equal(rayTrex({x:2,y:3.29,z:-8},{x:0,y:0,z:1},t),null);t.yaw=Math.PI/2;assert.equal(rayTrex({x:-8,y:3.29,z:0},{x:1,y:0,z:0},t)?.zone,'head');
+});
+test('the Gundam has armoured chest and shield hits without an invisible dinosaur tail',()=>{
+ const t:Trex={id:'gundam',x:0,y:0,z:0,yaw:0,hp:1000,state:'roam',targetId:null,attackAt:0,deadAt:0};
+ assert.equal(rayTrex({x:0,y:2.6,z:-8},{x:0,y:0,z:1},t)?.zone,'body');
+ assert.equal(rayTrex({x:-.92,y:2,z:-8},{x:0,y:0,z:1},t)?.zone,'body');
+ assert.equal(rayTrex({x:0,y:8,z:2.7},{x:0,y:-1,z:0},t),null);
 });
 test('grenade blasts damage creatures and corpses/rematches release the entity limit',()=>{
  const {s,p}=fixture(),t=summon(s,p);Object.assign(t,{x:0,y:0,z:0});s.grenades=[{id:99,owner:p.id,team:p.team,x:0,y:1.5,z:0,vx:0,vy:0,vz:0,explodeAt:s.time}];s.step();assert.ok(t.hp<1000);

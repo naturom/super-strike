@@ -1,6 +1,6 @@
 'use client';
 import React,{memo,useEffect,useState} from 'react';
-import {weaponLabel,type CombatEvent} from '@sirocco/shared';
+import {GUNDAM_NAME,weaponLabel,type CombatEvent} from '@sirocco/shared';
 
 export const KILL_FEED_MS=9000,KILL_FEED_LIMIT=5;
 export type KillFeedEntry=CombatEvent&{at:number};
@@ -10,7 +10,7 @@ export function killDescription(event:CombatEvent){
  if(event.cause==='water')return {victim,method:'DROWNED',killer:null,detail:'',label:`${victim} drowned`};
  if(event.cause==='fall')return {victim,method:'FALL DAMAGE',killer:null,detail:'',label:`${victim} died from fall damage`};
  if(event.cause==='dog'){const killer=`${event.name??'Player'}’s dog`;return {victim,method:'DOG BITE',killer,detail:'',label:`${killer} killed ${victim}`};}
- if(event.cause==='trex')return {victim,method:'MAULING',killer:'T-REX',detail:'',label:`T-REX killed ${victim} by mauling`};
+ if(event.cause==='trex')return {victim,method:'BEAM SABER',killer:GUNDAM_NAME,detail:'',label:`${GUNDAM_NAME} killed ${victim} with a beam saber`};
  if(event.shooter===event.target)return {victim,method:weapon,killer:null,detail:'SELF',label:`${victim} killed themselves with ${weapon}`};
  const killer=event.name??'Unknown player',detail=event.hitZone==='head'?'HEADSHOT':'';
  return {victim,method:weapon,killer,detail,label:`${killer} killed ${victim} with ${weapon}${detail?' · headshot':''}`};

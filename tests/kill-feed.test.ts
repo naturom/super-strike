@@ -13,8 +13,8 @@ test('kill notices identify every gun, headshots, knife, explosives, falls, self
  assert.equal(killDescription(kill({weapon:'bomb'})).method,'C4 EXPLOSION');
  const fall=killDescription(kill({cause:'fall',shooter:'b'}));assert.equal(fall.killer,null);assert.match(fall.label,/Bravo died from fall damage/);
  const self=killDescription(kill({weapon:'grenade',shooter:'b'}));assert.equal(self.killer,null);assert.equal(self.detail,'SELF');assert.match(self.label,/Bravo killed themselves/);
- const trex=killDescription(kill({cause:'trex'}));assert.equal(trex.killer,'T-REX');assert.equal(trex.method,'MAULING');
- assert.equal(killDescription(kill({type:'trexDeath',victim:'T-REX'})).victim,'T-REX');
+ const trex=killDescription(kill({cause:'trex'}));assert.equal(trex.killer,'RX-78-2');assert.equal(trex.method,'BEAM SABER');
+ assert.equal(killDescription(kill({type:'trexDeath',victim:'RX-78-2'})).victim,'RX-78-2');
 });
 test('kill feed shows the five newest unexpired entries and highlights your kills and deaths',()=>{
  const now=Date.now(),entries:KillFeedEntry[]=Array.from({length:7},(_,id)=>({...kill({id,name:`Killer ${id}`}),at:now-700+id*100}));
