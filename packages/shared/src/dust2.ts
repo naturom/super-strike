@@ -1,3 +1,4 @@
+import {buildDustFacades} from './dust-facades';
 import {scoutTowerSolids,scoutTowerLadder} from './scout-tower';
 import {dustReturnLadders} from './return-ladders';
 import type {MapDefinition, Solid, Vec3} from './index';
@@ -196,6 +197,7 @@ vehicle('CT truck',429,148,57,23,2.1,0,true);
 
 const landmark = (name:string,u:number,v:number)=>({name,...dustPoint(u,v)});
 const returnLadders=dustReturnLadders(solids,dustPoint,DUST_SCALE);
+export const DUST_FACADES=buildDustFacades(solids,dustPoint);
 export const DUST2:MapDefinition={
   id:'dunes',name:'Dust III',subtitle:'Long · Mid · Tunnels',description:'Defend the CT courtyard at A or the T terrace at B. Attack through Long, Mid and the covered tunnel routes.',solids,ladders:[...returnLadders,scoutTowerLadder(dustPoint,DUST_SCALE)],
   bounds:{minX:-54,maxX:54,minZ:-57,maxZ:57},

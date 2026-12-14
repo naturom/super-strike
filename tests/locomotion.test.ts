@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Locomotion,footfall,firstPersonGait,type Gait} from '../apps/web/components/locomotion';
+import {Locomotion,RenderStep,footfall,firstPersonGait,type Gait} from '../apps/web/components/locomotion';
 const tau=Math.PI*2;
 function travel(speed:number,fps=60,crouched=false,x=0,z=-1){const motion=new Locomotion();motion.update({x:0,z:0},0,1/fps,true,crouched);for(let i=1;i<=fps*2;i++)motion.update({x:x*speed*i/fps,z:z*speed*i/fps},0,1/fps,true,crouched);return motion;}
 test('walking and running have distinct stride length, support time and lift at sensible cadences',()=>{
@@ -38,4 +38,49 @@ test('movement stays consistent across frame rates and reduced-motion removes fi
  const values=[30,60,144].map(fps=>travel(8,fps).value),ref=values[1];
  for(const gait of values){assert.ok(Math.abs(Math.atan2(Math.sin(gait.phase-ref.phase),Math.cos(gait.phase-ref.phase)))<.16);assert.ok(Math.abs(gait.speed-8)<.001);assert.ok(Object.values(firstPersonGait(gait,true)).every(v=>Math.abs(v)<1e-10));}
  assert.ok(Object.values(firstPersonGait(ref)).some(v=>Math.abs(v)>.001));
+});
+
+test('armored carry keeps its aim stable with reduced motion and returns to rest after reload',async()=>{
+ const {suitCarry,reloadTilt}=await import('../apps/web/components/suit-motion');
+ const gait=travel(8).value,stance={grounded:true,air:0,landing:0,crouch:0,vy:0};
+ assert.ok(Object.values(suitCarry(gait,stance,0,true)).every(v=>v===0));
+ assert.deepEqual(suitCarry(gait,stance,1),suitCarry(gait,stance,0));
+ assert.equal(reloadTilt(0),0);assert.equal(reloadTilt(1),0);
+ assert.equal(reloadTilt(.5),1);
+});
+
+test('fixed simulation ticks give a steady carry at different display refresh rates',async()=>{
+ const {DT}=await import('@sirocco/shared');
+ const {suitCarry}=await import('../apps/web/components/suit-motion');
+ const stance={grounded:true,air:0,landing:0,crouch:0,vy:0};
+ for(const speed of [5.5,8])for(const fps of [30,60,120,144]){
+  const motion=new Locomotion(),step=new RenderStep(),ys:number[]=[];
+  let position={x:0,z:0},remaining=0;
+  for(let frame=0;frame<=fps*5;frame++){
+   if(frame)remaining+=1/fps;
+   while(remaining>=DT){
+    const next={x:0,z:position.z-speed*DT};
+    step.record(position,next);position=next;remaining-=DT;
+   }
+   const gait=motion.update(step.sample(position,remaining/DT),0,1/fps,true);
+   if(frame<=fps)continue;
+   assert.ok(Math.abs(gait.speed-speed)<.001,'a steady walk must not pulse into a run');
+   const y=suitCarry(gait,stance,0).y;
+   if(ys.length)assert.ok(Math.abs(y-ys.at(-1)!)*fps<.065,'abrupt vertical change');
+   ys.push(y);
+  }
+  const peaks=ys.filter((y,i)=>y>ys[i-1]&&y>=ys[i+1]).length;
+  assert.ok(Math.abs(peaks-4*speed/motion.value.cycleLength)<1,'one gentle arc per stride');
+  assert.ok(Math.max(...ys)-Math.min(...ys)<(speed===8?.008:.005));
+ }
+});
+
+test('render travel follows corrections and clears on a stop, respawn or teleport',()=>{
+ const step=new RenderStep(),start={x:2,z:3},end={x:2.25,z:3};
+ step.record(start,end);
+ assert.deepEqual(step.sample(end,.5),{x:2.125,z:3});
+ assert.deepEqual(step.sample({x:2.5,z:3},.5),{x:2.375,z:3});
+ step.record(end,end);assert.deepEqual(step.sample(end,0),end);
+ step.record(start,end);step.reset();assert.deepEqual(step.sample(start,0),start);
+ step.record(start,{x:80,z:3});assert.deepEqual(step.sample({x:80,z:3},0),{x:80,z:3});
 });

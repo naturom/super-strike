@@ -91,3 +91,64 @@ test('directional running keeps feet above the floor and moving shoulder seams a
   disposeGroup(model);
  }
 }));
+
+test('armored boots stay rigid through takeoff, staggered knee tuck and landing',()=>fixture(art=>{
+ const model=buildAvatar(art,'ironman');equipAvatarModel(art,model,'rifle','ironman');
+ const boots=model.getObjectsByProperty('name','rigid-boot');
+ assert.equal(boots.length,2);
+ const boot=boots[0].children[0] as THREE.Mesh;
+ const sole=Float32Array.from(boot.geometry.attributes.position.array);
+ animateAvatarMotion(model,'rifle',ready,1/60,true);
+ for(let frame=0;frame<18;frame++){
+  model.position.z-=8/60;animateAvatarMotion(model,'rifle',ready,1/60,true);
+ }
+ for(let frame=0;frame<18;frame++)animateAvatarMotion(model,'rifle',ready,1/60,false,0,{vy:7-frame*.32});
+ const [a,b]=boots.map(boot=>boot.getWorldPosition(new THREE.Vector3()));
+ assert.ok(Math.abs(a.z-b.z)>.17,'one foot should trail in flight');
+ for(let frame=0;frame<20;frame++)animateAvatarMotion(model,'rifle',ready,1/60,false,0,{vy:-frame*.45});
+ animateAvatarMotion(model,'rifle',ready,1/60,true);
+ for(const b of boots)assert.ok(Math.abs(new THREE.Box3().setFromObject(b,true).min.y)<.03);
+ assert.deepEqual(boot.geometry.attributes.position.array,sole);
+ const head=model.getObjectByName('helmetPivot')!;
+ animateAvatarMotion(model,'rifle',{...ready,reload:.48},1/60,true);
+ assert.ok(head.rotation.x<-.1,'head follows the hand during the reload');
+ for(let i=0;i<60;i++)animateAvatarMotion(model,'rifle',ready,1/60,true);
+ assert.ok(Math.abs(head.rotation.x)<.001);
+ disposeGroup(model);
+}));
+
+test('helmet and face attachments track the neck without rotating the lower torso or pulling the hair tips',()=>fixture(art=>{
+ for(const avatar of ['ultraman','wonder-woman'] as const){
+  const model=buildAvatar(art,avatar);equipAvatarModel(art,model,'rifle',avatar);
+  const pivot=model.getObjectByName('helmetPivot')!;
+  const fixed=avatar==='ultraman'?['ultraman-mask','ultraman-luminous-eye','ultraman-mouth','ultraman-head-fin']:['anatomy-Iris','anatomy-Eye','anatomy-Eyelash','anatomy-Eyebrow','wonder-woman-tiara'];
+  const offsets=()=>fixed.map(name=>pivot.matrixWorld.clone().invert().multiply(model.getObjectByName(name)!.matrixWorld));
+  animateAvatarMotion(model,'rifle',ready,1/60,true);
+  const rest=offsets();
+  model.position.set(4,0,-18);model.rotation.y=.8;
+  animateAvatarMotion(model,'rifle',{...ready,reload:.5},1/60,true,-.15);model.updateMatrixWorld(true);
+  assert.ok(pivot.rotation.x<-.18);
+  offsets().forEach((m,i)=>assert.ok(m.elements.every((n,j)=>Math.abs(n-rest[i].elements[j])<1e-6),fixed[i]));
+  if(avatar==='wonder-woman'){
+   const hair=model.getObjectByName('texturedHair') as THREE.SkinnedMesh;
+   const torso=model.getObjectByName('avatarTorso')!,body=torso.children.find(o=>o.name==='anatomy-Skin') as THREE.SkinnedMesh;
+   assert.ok(hair.isSkinnedMesh&&body.isSkinnedMesh&&hair.skeleton===body.skeleton);
+   const positions=body.geometry.attributes.position;
+   for(let i=0;i<positions.count;i++){
+    if(Math.abs(positions.getX(i))<.13||positions.getY(i)<1.46||positions.getY(i)>1.51)continue;
+    const rest=new THREE.Vector3().fromBufferAttribute(positions,i);
+    assert.ok(body.getVertexPosition(i,new THREE.Vector3()).distanceTo(rest)<1e-5,'looking down must not open the shoulder seam');
+   }
+   for(const [mesh,region,rigid] of [[body,(y:number)=>y>1.60,true],[body,(y:number)=>y<1.3,false],[hair,(y:number)=>y<1.15,false]] as const){
+    const p=mesh.geometry.attributes.position;let seen=0;
+    for(let i=0;i<p.count;i+=31)if(region(p.getY(i))){
+     const expected=new THREE.Vector3().fromBufferAttribute(p,i);
+     if(rigid)expected.sub(pivot.position).applyQuaternion(pivot.quaternion).add(pivot.position);
+     assert.ok(mesh.getVertexPosition(i,new THREE.Vector3()).distanceTo(expected)<1e-5);seen++;
+    }
+    assert.ok(seen>0);
+   }
+  }
+  disposeGroup(model);
+ }
+}));

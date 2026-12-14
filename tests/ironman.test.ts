@@ -134,7 +134,9 @@ test('Ultraman cradles C4 below the explosives and extends the index to type on 
 test('Wonder Woman keeps raised hands and anatomical shoulder anchors through every equipped action',()=>fixture(art=>{
  const model=buildAvatar(art,'wonder-woman');model.position.set(3,2,-7);model.rotation.y=.65;
  for(const crouch of [1,.61])for(const kind of ['rifle','pistol','smg','marksman','knife','grenade','bomb'] as Equipment[]){
-  model.scale.y=crouch;const held=equipAvatarModel(art,model,kind,'wonder-woman');assert.equal(held.position.y,(kind==='pistol'?1.37:1.26)+WONDER_WOMAN_ARM_LIFT);
+  model.scale.y=crouch;const held=equipAvatarModel(art,model,kind,'wonder-woman');
+  const height=kind==='pistol'?1.37:['rifle','smg','marksman'].includes(kind)?1.414:1.26;
+  assert.equal(held.position.y,height+WONDER_WOMAN_ARM_LIFT);
   for(let i=0;i<=10;i++){
    const t=i/10;animateHands(held,kind,{reload:t,throwProgress:t,plant:t,slash:t});model.updateMatrixWorld(true);
    for(const name of ['leftArm','rightArm']){
@@ -194,7 +196,7 @@ test('moving reflected bodies keep anatomical shoulder seams fixed while hands a
 
 test('Wonder Woman rifle support arm hangs below her relaxed shoulder instead of reaching straight out',()=>fixture(art=>{
  const model=buildAvatar(art,'wonder-woman');for(const kind of ['rifle','smg','marksman'] as Equipment[]){const held=equipAvatarModel(art,model,kind,'wonder-woman'),arm=held.getObjectByName('leftArm')!,rig=arm.userData.ironArm;model.updateMatrixWorld(true);const shoulder=model.worldToLocal(held.localToWorld(rig.shoulder.clone())),elbow=model.worldToLocal(arm.localToWorld(rig.elbow.position.clone())),wrist=model.worldToLocal(rig.palm.localToWorld(new THREE.Vector3(0,0,.12)));
- assert.ok(shoulder.y-elbow.y>.17,`${kind}: upper arm should drop naturally below the shoulder`);assert.ok(Math.abs(elbow.y-wrist.y)<.10,`${kind}: forearm should support the weapon without lifting the elbow`);assert.ok(Math.abs(elbow.distanceTo(wrist)-rig.skin.userData.anatomicalArm.elbow.distanceTo(rig.skin.userData.anatomicalArm.wrist))<.002,'supporting forearm must not stretch');}disposeGroup(model);
+ assert.ok(shoulder.y-elbow.y>.115&&elbow.x<shoulder.x,`${kind}: elbow should drop outside the shoulder in the raised carry`);assert.ok(wrist.y>elbow.y&&wrist.y-elbow.y<.10,`${kind}: forearm should rise gently to the hand`);assert.ok(Math.abs(elbow.distanceTo(wrist)-rig.skin.userData.anatomicalArm.elbow.distanceTo(rig.skin.userData.anatomicalArm.wrist))<.002,'supporting forearm must not stretch');}disposeGroup(model);
 }));
 
 test('Iron Man chest and thigh plates stay within a thin fitted shell while the legs move',()=>fixture(art=>{

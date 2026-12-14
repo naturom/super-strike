@@ -27,9 +27,10 @@ test('summons appear on navigable ground ahead, have ten times player HP, and ne
 test('street spawning works at the normal Dust III and Depot starting areas',()=>{
  for(const map of ['dunes','relay'] as const){const s=new Simulation(map),p=s.add('a','Summoner'),t=summon(s,p);assert.ok(t,`${map}: default forward summon needs a street position`);assert.ok((t.x-p.x)*-Math.sin(p.yaw)+(t.z-p.z)*-Math.cos(p.yaw)>0);assert.equal(s.solids.some(b=>intersects({...t,y:t.y+.012},b,TREX_RULES.height,TREX_RULES.radius)),false);}
 });
-test('navigation routes around cover, cannot cross walls, and rejects covered spawn points',()=>{
+test('navigation routes around cover, cannot cross walls, and allows high ceilings but rejects low ones',()=>{
  const wall:Solid={x:0,y:3,z:0,w:8,h:6,d:.4,kind:'wall'},nav=new TrexNavigation([wall],MAPS.relay),from={x:0,y:0,z:8},to={x:0,y:0,z:-8};assert.equal(nav.clear(from,to),false);const path=nav.path(from,to);assert.ok(path.length>4);assert.ok(path.some(p=>Math.abs(p.x)>4.6));for(let i=1;i<path.length;i++)assert.ok(nav.clear(path[i-1],path[i]));
- const roof:Solid={x:0,y:6,z:0,w:5,h:.3,d:5,kind:'roof'},covered=new TrexNavigation([roof],MAPS.relay);assert.equal(covered.outdoors({x:0,y:0,z:0}),false);assert.equal(covered.point(0,0)?.y,0);
+ const roof:Solid={x:0,y:6,z:0,w:5,h:.3,d:5,kind:'roof'},covered=new TrexNavigation([roof],MAPS.relay);assert.deepEqual(covered.spawn(from,0,[]),{x:0,y:0,z:0});
+ assert.equal(new TrexNavigation([{...roof,y:3}],MAPS.relay).point(0,0),undefined);
 });
 test('creatures roam without players, hunt both teams and can kill their summoner without awarding points',()=>{
  const first=fixture(),t=summon(first.s,first.p),start={x:t.x,z:t.z};first.p.connected=false;for(let i=0;i<180;i++)first.s.step();assert.equal(t.state,'roam');assert.ok(Math.hypot(t.x-start.x,t.z-start.z)>1,'idle creatures must wander');
@@ -45,7 +46,7 @@ test('gunfire and knives can kill a creature; Gundam headshots hurt without an i
  for(const team of ['red','blue'] as const){const {s,p}=fixture(),shooter=team==='red'?p:s.add('b','Other');Object.assign(shooter,{x:0,y:0,z:10,yaw:0,pitch:0,protectedUntil:0});const t=summon(s,p);Object.assign(t,{x:0,y:0,z:0,yaw:0});shooter.pitch=Math.atan2(2.6-1.6,10);if(shooter!==p)p.x=10;s.fire(shooter);assert.ok(t.hp<1000&&t.hp>=950);assert.equal(s.impacts.length,0,'creature hits must not leave a wall mark behind the body');
   while(t.hp>0)s.fire(shooter);assert.equal(t.hp,0);assert.equal(t.state,'dead');assert.equal(shooter.kills,0);assert.deepEqual(s.scores,{red:0,blue:0});assert.equal(s.events.filter(e=>e.type==='trexDeath').length,1);
  }
- const {s,p}=fixture(),t=summon(s,p);Object.assign(t,{x:0,y:0,z:0,yaw:Math.PI});Object.assign(p,{x:0,y:0,z:8,pitch:Math.atan2(3.29-1.6,8),weapon:'marksman',ammo:{...p.ammo,marksman:8}});s.fire(p);assert.equal(t.hp,860);assert.equal(s.events.at(-1)?.hitZone,'head');
+ const {s,p}=fixture(),t=summon(s,p);Object.assign(t,{x:0,y:0,z:0,yaw:Math.PI});Object.assign(p,{x:0,y:0,z:8,pitch:Math.atan2(3.29-1.6,8),weapon:'marksman',ammo:{...p.ammo,marksman:8}});s.fire(p);assert.equal(t.hp,760);assert.equal(s.events.at(-1)?.hitZone,'head');
  p.weapon='knife';p.x=0;p.z=t.z+1.7;p.pitch=Math.atan2(2.6-1.6,1.7);const hp=t.hp;s.fire(p);assert.ok(t.hp<hp);
 });
 test('nearest creature occludes players behind it, and walls block shots at creatures',()=>{

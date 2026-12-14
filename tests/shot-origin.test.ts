@@ -7,7 +7,8 @@ import {MUZZLE_Z} from '../apps/web/components/weapon-models';
 import {firstPersonHold} from '../apps/web/components/first-person-hold';
 import {WorldArt,disposeGroup} from '../apps/web/components/world';
 import {animateHands} from '../apps/web/components/held-equipment';
-import {AVATARS,type Weapon} from '@sirocco/shared';
+import {AVATARS,MAPS,wallDistance,type Weapon} from '@sirocco/shared';
+import {mirrorTraceHit,spawnMirrorMounts} from '../apps/web/components/spawn-mirrors';
 import {Arena} from '../apps/web/components/arena';
 import {SniperScope,scopeFov} from '../apps/web/components/sniper-scope';
 import {buildAvatar} from '../apps/web/components/avatar-models';
@@ -52,6 +53,48 @@ test('actual barrel sockets drive tracers for every avatar, weapon and animated 
    disposeGroup(root);
   }
  }finally{art.destroy();globalThis.document=before;THREE.TextureLoader.prototype.load=load;}
+});
+
+test('close shots stop at either mirror, without a backwards reflection or a detached overlay',()=>{
+ for(const m of spawnMirrorMounts('dunes'))for(const gap of [.3,.85,1.15,3])for(const angle of [-.35,0,.35]){
+  const normal=new THREE.Vector3(Math.sin(m.rotation),0,Math.cos(m.rotation));
+  const center=new THREE.Vector3(m.x,m.y,m.z);
+  const from=center.clone().addScaledVector(normal,gap);
+  const camera=new THREE.PerspectiveCamera(76,16/9,.06,350),view=new THREE.PerspectiveCamera(65,16/9,.025,8);
+  camera.position.copy(from);camera.rotation.y=m.rotation+angle;
+  const direction=camera.getWorldDirection(new THREE.Vector3());
+  const wall=from.clone().addScaledVector(direction,wallDistance(from,direction,MAPS.dunes.solids));
+  const glass=from.clone().addScaledVector(direction,-gap/direction.dot(normal));
+  assert.ok(wall.distanceTo(glass)>.02);
+  assert.equal(mirrorTraceHit('dunes',from,from.clone().lerp(glass,.95)),undefined,'nearer hits stay in front');
+  assert.equal(mirrorTraceHit('relay',from,wall),undefined);
+  const offset=new THREE.Vector3(0,m.height,0);
+  assert.equal(mirrorTraceHit('dunes',from.clone().add(offset),wall.clone().add(offset)),undefined);
+  const body=new THREE.Group(),held=new THREE.Group(),gun=new THREE.Group(),scene=new THREE.Scene();
+  held.name='equippedWeapon';body.add(held);body.position.copy(from);body.quaternion.copy(camera.quaternion);
+  held.position.set(.16,-.21,-.1);gun.position.set(.32,-.22,-.7);
+  const arena=Object.create(Arena.prototype) as Arena;
+  const traces:{object:THREE.Line;flight?:ShotFlight}[]=[];
+  Object.assign(arena,{mapId:'dunes',id:'me',avatars:new Map([['me',body]]),gunKind:'rifle',flash:new THREE.Group(),gunModels:new Map([['rifle',gun]]),camera,viewCamera:view,scene,traces,audio:{shot:()=>{}}});
+  // During a strafe the predicted eye can be ahead of the rendered camera.
+  const drift=new THREE.Vector3(normal.z,0,-normal.x).multiplyScalar(angle*.3);
+  const eventStart=from.clone().add(drift),eventEnd=wall.clone().add(drift);
+  arena.combat({id:1,type:'shot',shooter:'me',team:m.team,weapon:'rifle',from:eventStart,to:eventEnd},true);
+  assert.ok(eventEnd.equals(wall.clone().add(drift)),'the simulation hit is unchanged');
+  const update=arena['updateShotTraces'].bind(arena);
+  update(1000);
+  const [local,world]=traces,first=local.flight!,reflected=world.flight!;
+  const projected=first.origin.clone().project(camera),screen=weaponMuzzlePosition(gun,'rifle').project(view);
+  assert.ok(Math.hypot(projected.x-screen.x,projected.y-screen.y)<1e-6);
+  assert.ok(first.direction.dot(normal)<0,'screen streak travels toward the glass');
+  assert.ok(first.direction.dot(direction)>0,'an angled shot cannot travel back toward the camera');
+  assert.ok(first.target.distanceTo(glass)<1e-6&&reflected.target.distanceTo(glass)<1e-6);
+  const muzzle=weaponMuzzlePosition(held,'rifle');
+  assert.equal(world.object.visible,muzzle.clone().sub(center).dot(normal)>0);
+  if(world.object.visible)assert.ok(reflected.origin.distanceTo(muzzle)<1e-6);
+  else assert.equal(reflected.distance,0,'no segment behind the mirror');
+  update(Infinity);
+ }
 });
 
 test('a scoped AWP shot keeps both zoom levels and still anchors to the barrel',()=>{

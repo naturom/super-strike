@@ -21,6 +21,33 @@ test('all character bodies use fitted anatomy, rendered eyes, closed boots and a
 
 }
   if(avatar.id==='ultraman'){for(const name of ['ultraman-mask','ultraman-head-fin','ultraman-luminous-eye','ultraman-color-timer','ultraman-mouth'])assert.ok(model.getObjectByName(name),name);assert.equal(model.getObjectByName('ironManArmor'),undefined);assert.equal(model.getObjectByName('ultraman-cheek'),undefined);assert.equal(model.getObjectByName('ultraman-jaw'),undefined);assert.equal(model.getObjectsByProperty('name','ultraman-shoulder-bridge').length,2);}
+  if(avatar.id==='ultraman'){
+   const mask=model.getObjectByName('ultraman-mask')!,mouth=model.getObjectByName('ultraman-mouth')!;
+   model.updateMatrixWorld(true);
+   const faceAt=(x:number,y:number)=>{
+    const origin=mask.localToWorld(new THREE.Vector3(x,y,-.3));
+    const ray=new THREE.Raycaster(origin,new THREE.Vector3(0,0,1).transformDirection(mask.matrixWorld));
+    const hits=ray.intersectObjects([mask,mouth],false);
+    assert.equal(hits.length,1,'mouth and mask should meet without holes or overlapping surfaces');
+    return hits[0];
+   };
+   for(const y of [1.581,1.604,1.637,1.665,1.694]){
+    // Sample just off the center edge to avoid hitting two adjacent triangles.
+    const mid=faceAt(.0001,y),left=faceAt(-.013,y),right=faceAt(.013,y);
+    assert.ok(mid.distance+.003<Math.min(left.distance,right.distance),'the ridge must continue between the eyes down to the lip');
+    assert.ok(Math.abs(left.distance-right.distance)<.0005,'the ridge must stay centered');
+   }
+   for(const x of [-.016,.001,.016]){
+    const frontAt=(y:number)=>faceAt(x,y);
+    const lip=frontAt(1.5688),above=frontAt(1.5738),below=frontAt(1.5638);
+    assert.equal(lip.object.name,'ultraman-mouth');
+    assert.equal(above.object.name,'ultraman-mask');assert.equal(below.object.name,'ultraman-mask');
+    assert.ok(lip.distance>(above.distance+below.distance)/2,'mouth must sit inside the mask profile');
+    const plate=frontAt(1.58),chin=frontAt(1.54);
+    assert.ok(lip.distance>plate.distance+.009,'faceplate must overhang the mouth in profile');
+    assert.ok(chin.distance>lip.distance+.008,'chin must taper back below the mouth');
+   }
+  }
   if(avatar.id==='ironman'||avatar.id==='ultraman'){const shoulders=model.getObjectsByProperty('name',avatar.id==='ironman'?'shoulder-shell':'ultraman-shoulder-bridge') as THREE.Mesh[];assert.equal(shoulders.length,2);for(const shoulder of shoulders){assert.equal(shoulder.userData.fittedShoulder,true);assert.notEqual(shoulder.geometry.type,'SphereGeometry');}}
   assert.equal(model.userData.realAnatomy,true);assert.ok(model.getObjectByName('leftLeg'));assert.ok(model.getObjectByName('rightLeg'));
   const body=model.children.find(o=>o.name==='anatomy-Skin') as THREE.Mesh;assert.ok(body.geometry.attributes.position.count>3000,'must use the anatomical surface, not primitive body parts');
@@ -56,4 +83,16 @@ test('Wonder Woman has a symmetric subtle smile without changing her crown or ne
  const points=[[-.028,1.603,-.15],[.028,1.603,-.15],[0,1.603,-.16],[0,1.78,-.12],[0,1.50,-.08]],g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(points.flat(),3));g.setAttribute('normal',new THREE.Float32BufferAttribute(points.flatMap(()=>[0,0,-1]),3));fitWonderWomanFace(g);const p=g.attributes.position;
  assert.ok(p.getY(0)-points[0][1]>.004&&p.getY(1)-points[1][1]>.004,'both mouth corners should lift');assert.ok(p.getY(0)-p.getY(2)>.003,'smile should curve upward at its corners');assert.ok(Math.abs(p.getY(0)-p.getY(1))<1e-7);
  for(const i of [3,4])assert.ok(new THREE.Vector3().fromBufferAttribute(p,i).distanceTo(new THREE.Vector3().fromArray(points[i]))<1e-6);g.dispose();
+});
+
+test('Wonder Woman has a thinner lower lip while the upper lip stays in place',()=>{
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.Float32BufferAttribute([0,1.598,-.156,0,1.612,-.154,0,1.619,-.162],3));
+ g.setAttribute('normal',new THREE.Float32BufferAttribute([0,0,-1,0,0,-1,0,0,-1],3));
+ fitWonderWomanFace(g);
+ const p=g.attributes.position;
+ const thickness=p.getY(1)-p.getY(0);
+ assert.ok(thickness>.008&&thickness<.011);
+ assert.ok(Math.abs(p.getY(2)-1.619)<.0001);
+ g.dispose();
 });

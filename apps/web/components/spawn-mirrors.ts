@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {Reflector} from 'three/examples/jsm/objects/Reflector.js';
-import {dustPoint,type MapId,type Team} from '@sirocco/shared';
+import {dustPoint,type MapId,type Team,type Vec3} from '@sirocco/shared';
 import {disposeGroup,type WorldArt} from './world';
 import {FIRST_PERSON_SHOT_LAYER} from './shot-origin';
 export type MirrorMount={team:Team;x:number;y:number;z:number;rotation:number;width:number;height:number;wall:string};
@@ -10,6 +10,27 @@ export function spawnMirrorMounts(mapId:MapId):MirrorMount[]{
   {team:'blue',...dustPoint(574.6,185,1.35),rotation:Math.PI/2,width:4.8,height:2.5,wall:'Northern kasbah'},
  ];
  return [];
+}
+const panels=spawnMirrorMounts('dunes');
+/** The mirror is drawn in front of its supporting wall. Clip only the visual
+ * segment that actually crosses the front of the finite glass panel. */
+export function mirrorTraceHit(map:MapId,from:Vec3,to:Vec3,padding=0){
+ if(map!=='dunes')return;
+ for(const m of panels){
+  const nx=Math.sin(m.rotation),nz=Math.cos(m.rotation);
+  const start=(from.x-m.x)*nx+(from.z-m.z)*nz,end=(to.x-m.x)*nx+(to.z-m.z)*nz;
+  if(start<=0||end>0)continue;
+  const t=start/(start-end);
+  const point=new THREE.Vector3().lerpVectors(from,to,t);
+  const outside=Math.max(Math.abs(point.y-m.y)-m.height/2,Math.abs((point.x-m.x)*nz-(point.z-m.z)*nx)-m.width/2);
+  if(outside>padding)continue;
+  return {point,normal:new THREE.Vector3(nx,0,nz),weight:outside<=0?1:1-THREE.MathUtils.smoothstep(outside,0,padding)};
+ }
+}
+/** Ease back to the regular carry pose just outside the mirror frame. */
+export function mirrorAim(map:MapId,eye:Vec3,forward:Vec3){
+ if(map!=='dunes')return;
+ return mirrorTraceHit(map,eye,new THREE.Vector3().copy(eye).addScaledVector(forward,30),.45);
 }
 /** Spend GPU pixels on clarity without adding a separate reflection frame clock. */
 export class MirrorResolution{

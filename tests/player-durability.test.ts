@@ -6,6 +6,17 @@ function duel(){const s=new Simulation([],'deathmatch',undefined,false),a=s.add(
 test('all guns require 200 points of base body damage while player health remains 0–100',()=>{
  for(const weapon of GUNS){const {s,a,b}=duel(),shots=Math.ceil(200/WEAPONS[weapon].damage);a.weapon=weapon;a.ammo[weapon]=100;assert.equal(b.hp,100);for(let n=1;n<shots;n++){s.fire(a);assert.equal(b.hp,100-n*WEAPONS[weapon].damage/2);assert.ok(b.hp>0,weapon);}s.fire(a);assert.equal(b.hp,0,weapon);assert.equal(b.deaths,1);assert.equal(a.kills,1);assert.equal(s.scores.red,1);}
 });
+test('AWP body hits take 60 HP and defeat a full-health player in two hits',()=>{
+ const {s,a,b}=duel();
+ a.weapon='marksman';a.ammo.marksman=2;
+ s.fire(a);
+ assert.equal(b.hp,40);
+ assert.equal(s.events.find(e=>e.type==='damage')?.damage,60);
+ s.time+=WEAPONS.marksman.interval;
+ s.fire(a);
+ assert.equal(b.hp,0);
+ assert.equal(a.kills,1);
+});
 test('odd damage amounts retain half points so small repeated hits also have exactly twice the tolerance',()=>{
  const {s,a,b}=duel();s.damage(b,5,a,'knife',a);assert.equal(b.hp,97.5);assert.equal(s.events.at(-1)?.damage,2.5);s.damage(b,5,a,'knife',a);assert.equal(b.hp,95);s.spawn(b);assert.equal(b.hp,100);assert.equal(s.snapshot().players.find(p=>p.id===b.id)?.hp,100);
 });

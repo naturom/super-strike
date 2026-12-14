@@ -1,7 +1,29 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {MAPS,DUST_SCALE,dustPoint,move,neutralInput,intersects,wallDistance,groundAt,type Motion,type Solid} from '@sirocco/shared';
+import {MAPS,DUST_SCALE,DUST_FACADES,DUST_BALCONY,dustPoint,move,neutralInput,intersects,wallDistance,groundAt,type Motion,type Solid} from '@sirocco/shared';
 const map=MAPS.dunes;
+test('Dust III balconies catch a drop from the roof and support walking along the wall',()=>{
+  let checked=0;
+  for(const faces of DUST_FACADES.values())for(const {cx,cz,nx,nz,roof,bays} of faces)for(const bay of bays){
+    if(!bay.balcony)continue;
+    const x=cx+nz*bay.x,z=cz-nx*bay.x,y=bay.y-DUST_BALCONY.drop+DUST_BALCONY.thickness/2;
+    const yaw=Math.atan2(-nx,-nz),idle=neutralInput();
+    let p:Motion={x:x-.45*nx,y:roof,z:z-.45*nz,grounded:true,vy:0};
+    for(let i=0;i<6;i++)p=move(p,{...idle,yaw,forward:1},map.solids);
+    assert.ok(!p.grounded);
+    for(let i=0;i<35;i++)p=move(p,idle,map.solids);
+    assert.ok(p.grounded&&Math.abs(p.y-y)<1e-6,`missed balcony at ${x}, ${z}`);
+    for(const strafe of [1,-1,-1,1]){
+      const start=p;
+      for(let i=0;i<4;i++)p=move(p,{...idle,yaw,strafe},map.solids);
+      assert.ok(p.grounded&&Math.abs(p.y-y)<1e-6&&!map.solids.some(b=>intersects(p,b)));
+      assert.ok(Math.hypot(p.x-start.x,p.z-start.z)>.7);
+    }
+    checked++;
+  }
+  assert.ok(checked>0);
+  assert.equal(checked,map.solids.filter(b=>b.label==='Balcony').length);
+});
 const routes:Record<string,[number,number][]>={
   'T spawn to enemy A through Mid':[[380,930],[510,930],[625,900],[625,700],[625,650],[465,650],[465,580],[485,445],[485,390],[465,345],[470,300],[548,248]],
   'CT spawn to enemy B through Mid':[[590,225],[475,240],[470,300],[465,345],[485,390],[485,445],[465,580],[465,650],[625,650],[625,900],[510,930],[355,905]],

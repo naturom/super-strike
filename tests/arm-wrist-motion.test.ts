@@ -10,6 +10,8 @@ import {gunGrip} from '../apps/web/components/weapon-grips';
 import {boneClearsTorso} from '../apps/web/components/arm-ik';
 import {firstPersonHold} from '../apps/web/components/first-person-hold';
 import {animateAvatarMotion} from '../apps/web/components/avatar-motion';
+import {reloadTilt} from '../apps/web/components/suit-motion';
+import {mirrorAim,spawnMirrorMounts} from '../apps/web/components/spawn-mirrors';
 function fixture(run:(art:WorldArt)=>void){
  const previous=globalThis.document,load=THREE.TextureLoader.prototype.load,ctx=new Proxy({createImageData:(w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)})},{get:(o,k)=>k in o?o[k as keyof typeof o]:()=>{}});
  globalThis.document={createElement:()=>({getContext:()=>ctx})} as unknown as Document;THREE.TextureLoader.prototype.load=function(){return new THREE.Texture();};const art=Object.create(WorldArt.prototype) as WorldArt;art.materials=[];art.textures=[];
@@ -17,6 +19,93 @@ function fixture(run:(art:WorldArt)=>void){
 }
 function equipped(art:WorldArt,avatar:AvatarId,kind:Equipment,third:boolean){const model=third?buildAvatar(art,avatar):undefined,held=model?equipAvatarModel(art,model,kind,avatar):art.weapon(kind,true,false,avatar);return {model,held};}
 function pose(kind:Equipment,p:number,reverseSlash=false):HeldPose{return {reload:isGun(kind)?p:0,plant:kind==='bomb'?p:0,throwProgress:kind==='grenade'?p:0,slash:kind==='knife'?p:1,reverseSlash};}
+
+test('reflected models point along the visible trace while moving and crouching at either mirror',()=>fixture(art=>{
+ for(const avatar of ['ironman','ultraman','wonder-woman'] as const){
+  const model=buildAvatar(art,avatar);
+  for(const kind of GUNS){
+   const held=equipAvatarModel(art,model,kind,avatar),socket=held.getObjectByName('muzzle')!;
+   for(const m of spawnMirrorMounts('dunes')){
+    const normal=new THREE.Vector3(Math.sin(m.rotation),0,Math.cos(m.rotation));
+    const side=new THREE.Vector3(normal.z,0,-normal.x);
+    for(let step=0;step<6;step++){
+     const crouched=step>=3,pitch=crouched?.22:-.18,yaw=m.rotation+.32;
+     model.position.set(m.x,m.y-1.30,m.z).addScaledVector(normal,1.55).addScaledVector(side,step*.05);
+     model.rotation.y=yaw;
+     const eye=model.position.clone().addScaledVector(side,-.03);
+     eye.y+=crouched?.95:1.6;
+     const forward=new THREE.Vector3(0,0,-1).applyEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
+     const aim=mirrorAim('dunes',eye,forward)!;
+     assert.equal(aim.weight,1);
+     animateAvatarMotion(model,kind,{...pose(kind,0),mirrorAim:aim},1/60,true,pitch,{crouched});
+     const line=aim.point.clone().sub(socket.getWorldPosition(new THREE.Vector3())).normalize();
+     const axis=socket.getWorldDirection(new THREE.Vector3()).negate();
+     assert.ok(axis.dot(line)>1-1e-8,`${avatar} ${kind} ${m.team} mirror lost alignment`);
+     for(const name of ['leftArm','rightArm']){
+      const rig=held.getObjectByName(name)!.userData.ironArm;
+      assert.ok(rig.elbow.position.distanceTo(rig.forearm.position)<rig.skin.userData.forearmLength+.001,`${avatar} ${kind} stretched ${name}`);
+     }
+    }
+   }
+  }
+  disposeGroup(model);
+ }
+}));
+
+test('Wonder Woman shoulder caps share the torso surface and shading as the arms move',()=>fixture(art=>{
+ const {held,model}=equipped(art,'wonder-woman','p90',true);
+ const torso=held.parent!;
+ const body=torso.children.find(o=>o.name==='anatomy-Skin') as THREE.SkinnedMesh;
+ const {position,normal}=body.geometry.attributes;
+ for(const name of ['leftArm','rightArm']){
+  const skin=held.getObjectByName(name)!.userData.ironArm.skin as THREE.Mesh;
+  const shape=skin.userData.anatomicalArm,cap=new Map<number,number>();
+  for(const i of shape.shoulderEdge){
+   const anchor=new THREE.Vector3().fromArray(shape.position,i*3);
+   if(anchor.y<1.43)continue;
+   const vertex=new THREE.Vector3();
+   for(let j=0;j<position.count;j++){
+    if(vertex.fromBufferAttribute(position,j).distanceToSquared(anchor)<1e-12){cap.set(i,j);break;}
+   }
+   assert.ok(cap.has(i),'missing shoulder anchor');
+  }
+  assert.ok(cap.size>10);
+  for(const phase of [0,.25,.45,.75,1]){
+   animateAvatarMotion(model!,'p90',pose('p90',phase),1/60,true,phase-.5);
+   const toBody=body.matrixWorld.clone().invert().multiply(skin.matrixWorld);
+   for(const [i,j] of cap){
+    const point=new THREE.Vector3().fromBufferAttribute(skin.geometry.attributes.position,i).applyMatrix4(toBody);
+    const direction=new THREE.Vector3().fromBufferAttribute(skin.geometry.attributes.normal,i).transformDirection(toBody);
+    assert.ok(point.distanceTo(body.getVertexPosition(j,new THREE.Vector3()))<1e-5,'open shoulder seam');
+    assert.ok(direction.dot(new THREE.Vector3().fromBufferAttribute(normal,j).normalize())>.9999,'visible shading seam');
+   }
+  }
+ }
+ disposeGroup(model!);
+}));
+
+test('Wonder Woman has a rounded inner elbow throughout the reflected P90 reach',()=>fixture(art=>{
+ const {held,model}=equipped(art,'wonder-woman','p90',true);
+ const rig=held.getObjectByName('leftArm')!.userData.ironArm,skin=rig.skin as THREE.Mesh;
+ for(const phase of [0,.10,.16,.22,.3,.4,.46,.59,.72,.82,.92,1]){
+  animateAvatarMotion(model!,'p90',pose('p90',phase),1/60,true);
+  const joint=skin.localToWorld(rig.elbow.position.clone());
+  const upper=joint.clone().sub(skin.localToWorld(rig.upper.position.clone())).normalize();
+  const fore=skin.localToWorld(rig.forearm.position.clone()).sub(joint).normalize();
+  const inside=fore.clone().sub(upper).normalize(),across=upper.clone().add(fore).normalize();
+  // Sample the actual skin at the crease and 1 cm to either side. A sharp
+  // V sinks much farther toward the bone than either neighbouring sample.
+  const depth=(offset:number)=>{
+   const origin=joint.clone().addScaledVector(across,offset).addScaledVector(inside,.12);
+   const [hit]=new THREE.Raycaster(origin,inside.clone().negate(),0,.12).intersectObject(skin,false);
+   assert.ok(hit,`open elbow at phase ${phase}`);
+   return .12-hit.distance;
+  };
+  const middle=depth(0),edges=(depth(-.01)+depth(.01))/2;
+  assert.ok(middle>.043&&middle<.071&&Math.abs(edges-middle)<.006,`incorrect crease at phase ${phase}: ${middle} m`);
+ }
+ disposeGroup(model!);
+}));
 
 test('mirror grenade throws keep a continuous elbow and skin through pin pull, wind-up, release and recovery',()=>fixture(art=>{
  for(const avatar of ['ironman','ultraman','wonder-woman'] as const)for(const pitch of [0,-.55,.55]){
@@ -62,6 +151,49 @@ test('all hero arms keep real limb lengths and attainable wrists throughout each
    }
   }
   disposeGroup(model??held);
+ }
+}));
+
+test('M249 left wrist stays aligned and forearm clears the box in both views during reload',()=>fixture(art=>{
+ for(const avatar of ['ironman','ultraman','wonder-woman'] as const)for(const third of [false,true]){
+  const {model,held}=equipped(art,avatar,'m249',third);
+  const root=model??new THREE.Group().add(held);
+  const box=held.userData.handRig.magazine as THREE.Group;
+  const rig=held.getObjectByName('leftArm')!.userData.ironArm;
+  const skin=rig.skin as THREE.Mesh;
+  const {position}=skin.geometry.attributes,index=skin.geometry.index!;
+  // Compare both meshes in box space, so the bounds follow the moving prop
+  // without expanding when the camera or the torso rotates.
+  const bounds=new THREE.Box3(),triangle=new THREE.Triangle();
+  box.traverseVisible(child=>{
+   if(!(child instanceof THREE.Mesh))return;
+   const p=child.geometry.attributes.position;
+   for(let i=0;i<p.count;i++)bounds.expandByPoint(box.worldToLocal(child.localToWorld(new THREE.Vector3().fromBufferAttribute(p,i))));
+  });
+  assert.ok(!bounds.isEmpty());
+  for(let frame=0;frame<=40;frame++){
+   const t=frame/40;
+   if(model)animateAvatarMotion(model,'m249',pose('m249',t),1/60,true);
+   else {
+    root.rotation.set(-.3*reloadTilt(t),0,-.24*reloadTilt(t));
+    animateHands(held,'m249',pose('m249',t));
+   }
+   root.updateMatrixWorld(true);
+   const forearm=new THREE.Vector3().subVectors(rig.elbow.position,rig.forearm.position);
+   const handAxis=new THREE.Vector3(0,0,1).applyQuaternion(rig.palm.quaternion);
+   const angle=THREE.MathUtils.radToDeg(handAxis.angleTo(forearm));
+   const label=`${avatar} ${third?'mirror':'first person'} at ${t}`;
+   assert.ok(angle<(frame===0?15:35),`${label} left wrist bends ${angle} degrees`);
+   if(frame===0)assert.ok(forearm.y<-.01,`${label} left elbow should sit below the wrist`);
+   const toBox=box.matrixWorld.clone().invert().multiply(skin.matrixWorld);
+   for(let i=0;i<index.count;i+=3){
+    triangle.a.fromBufferAttribute(position,index.getX(i)).applyMatrix4(toBox);
+    triangle.b.fromBufferAttribute(position,index.getX(i+1)).applyMatrix4(toBox);
+    triangle.c.fromBufferAttribute(position,index.getX(i+2)).applyMatrix4(toBox);
+    if(bounds.intersectsTriangle(triangle))assert.fail(`${avatar} ${third?'mirror':'first person'} forearm clips at ${t}`);
+   }
+  }
+  disposeGroup(root);
  }
 }));
 
@@ -149,4 +281,114 @@ test('pistols use a raised two-handed hold and preserve the firing grip through 
   }
   disposeGroup(model??held);
  }
+}));
+
+for(const avatar of ['ironman','ultraman','wonder-woman'] as const)test(avatar+' elbows remain clear through moving reloads and keypad reaches',()=>fixture(art=>{
+ const model=buildAvatar(art,avatar);
+ const width=avatar==='ironman'?.20:avatar==='wonder-woman'?.17:.18,depth=avatar==='ironman'?.175:.16;
+ for(const kind of ['p90','bomb'] as const){
+  const held=equipAvatarModel(art,model,kind,avatar),left=kind==='p90';
+  const arm=held.getObjectByName(left?'leftArm':'rightArm')!,rig=arm.userData.ironArm;
+  let last:THREE.Vector3|undefined;
+  for(let frame=0;frame<=112;frame++){
+   model.position.z-=8/60;
+   animateAvatarMotion(model,kind,pose(kind,frame/112),1/60,true);
+   const elbow=model.worldToLocal(arm.localToWorld(rig.elbow.position.clone()));
+   assert.ok(elbow.x*(left?-1:1)>.10,kind+' elbow crossed the torso');
+   const torso=model.getObjectByName('avatarTorso')!;
+   const local=(v:THREE.Vector3)=>torso.worldToLocal(arm.localToWorld(v.clone()));
+   const joint=local(rig.elbow.position);
+   assert.ok(boneClearsTorso(local(rig.upper.position),joint,0,width,depth)&&boneClearsTorso(joint,local(rig.forearm.position),0,width,depth),kind+' arm entered the chest');
+   if(last)assert.ok(last.distanceTo(elbow)<.055,kind+' elbow flipped on frame '+frame);
+   last=elbow;
+  }
+ }
+ disposeGroup(model);
+}));
+
+test('Wonder Woman arm surfaces clear the fitted bodice through the moving reach',()=>fixture(art=>{
+ const model=buildAvatar(art,'wonder-woman');
+ // The bodice is rigid below the neck. Probe its actual triangles in torso
+ // space, including the raised trim, rather than testing just the bone axes.
+ const surfaces=['anatomy-Skin','wonder-woman-eagle-trim'].map(name=>{
+  const part=(name==='anatomy-Skin'?model.children.find(o=>o.name===name):model.getObjectByName(name)) as THREE.Mesh;
+  return new THREE.Mesh(part.geometry,part.material);
+ });
+ const v=new THREE.Vector3(),ray=new THREE.Raycaster();
+ ray.ray.direction.set(0,0,1);
+ for(const kind of [...GUNS,'bomb','knife','grenade'] as Equipment[]){
+  const held=equipAvatarModel(art,model,kind,'wonder-woman');
+  for(const progress of [0,.15,.24,.46,.55,.8,1]){
+   animateAvatarMotion(model,kind,pose(kind,progress),1/60,true);
+   const torso=model.getObjectByName('avatarTorso')!;
+   for(const side of ['leftArm','rightArm']){
+    const rig=held.getObjectByName(side)!.userData.ironArm,skin=rig.skin as THREE.Mesh;
+    const toBody=torso.matrixWorld.clone().invert().multiply(skin.matrixWorld);
+    const positions=skin.geometry.attributes.position;
+    for(let i=0;i<positions.count;i++){
+     v.fromBufferAttribute(positions,i).applyMatrix4(toBody);
+     if(Math.abs(v.x)>.153||v.y<1.19||v.y>1.36||v.z<-.255||v.z>-.065)continue;
+     ray.ray.origin.set(v.x,v.y,-.4);
+     ray.far=.4+v.z-.001;
+     assert.equal(ray.intersectObjects(surfaces,false).length,0,`${kind} ${side} at ${progress} clips the bodice at ${v.toArray()}`);
+    }
+   }
+  }
+ }
+ disposeGroup(model);
+}));
+
+test('actual hand edges match every forearm vertex and the fingers share one continuous palm',()=>fixture(art=>{
+ for(const avatar of ['ironman','ultraman','wonder-woman'] as const)for(const kind of ['rifle','knife','grenade','bomb'] as const){
+  const {held}=equipped(art,avatar,kind,false);
+  animateHands(held,kind,pose(kind,.45));held.updateMatrixWorld(true);
+  for(const name of ['leftArm','rightArm']){
+   const {skin,palm}=held.getObjectByName(name)!.userData.ironArm as {skin:THREE.Mesh;palm:THREE.Group};
+   const toPalm=palm.matrixWorld.clone().invert().multiply(skin.matrixWorld);
+   const rim=(skin.userData.anatomicalArm.wristEdge as number[]).map(i=>
+    new THREE.Vector3().fromBufferAttribute(skin.geometry.attributes.position,i).applyMatrix4(toPalm));
+   const label=avatar+' '+kind+' '+name;
+   const hand=palm.children[0] as THREE.Mesh,geometry=hand.geometry;
+   const p=geometry.attributes.position,edge:THREE.Vector3[]=[];
+   for(let i=0;i<p.count;i++)if(Math.abs(p.getZ(i)-.12)<1e-6){
+    const at=new THREE.Vector3().fromBufferAttribute(p,i);
+    edge.push(at);
+    for(const target of geometry.morphAttributes.position??[]){
+     assert.ok(at.distanceTo(new THREE.Vector3().fromBufferAttribute(target,i))<1e-6,label+' moving wrist seam');
+    }
+   }
+   assert.ok(rim.length>20&&edge.length>20,label+' missing glove or forearm edge');
+   for(const v of rim)assert.ok(edge.some(w=>v.distanceTo(w)<1e-6),label+' open wrist');
+   if(avatar==='ironman')continue; // Separate plates sit on the armored glove.
+   const index=geometry.index!,links=Array.from({length:p.count},()=>new Set<number>());
+   for(let i=0;i<index.count;i+=3)for(let j=0;j<3;j++){
+    const a=index.getX(i+j),b=index.getX(i+(j+1)%3);
+    links[a].add(b);links[b].add(a);
+   }
+   const reached=new Set([0]);
+   for(const i of reached)for(const j of links[i])reached.add(j);
+   assert.equal(reached.size,p.count,label+' detached finger or thumb');
+  }
+  disposeGroup(held);
+ }
+}));
+
+test('Wonder Woman keeps both wrists in line with the bracers in reflected holds and reloads',()=>fixture(art=>{
+ const model=buildAvatar(art,'wonder-woman');
+ for(const kind of GUNS){
+  const held=equipAvatarModel(art,model,kind,'wonder-woman');
+  for(const [pitch,reload] of [[0,0],[-.32,0],[.32,0],[0,.20],[0,.50],[0,.78]]){
+   const mirrorAim={point:new THREE.Vector3(0,1.6+1.6*Math.tan(pitch),-1.6),weight:1};
+   animateAvatarMotion(model,kind,{...pose(kind,reload),mirrorAim},1/60,true,pitch,{crouched:false,vy:0});
+   for(const arm of ['leftArm','rightArm']){
+    const rig=held.getObjectByName(arm)!.userData.ironArm;
+    const fromWrist=new THREE.Vector3().subVectors(rig.elbow.position,rig.forearm.position);
+    const handAxis=new THREE.Vector3(0,0,1).applyQuaternion(rig.palm.quaternion);
+    const angle=THREE.MathUtils.radToDeg(handAxis.angleTo(fromWrist));
+    const limit=pitch===0&&reload===0?15:30;
+    assert.ok(angle<limit,`${kind} ${arm} bends ${angle} degrees at pitch ${pitch}, reload ${reload}`);
+   }
+  }
+ }
+ disposeGroup(model);
 }));

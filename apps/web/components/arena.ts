@@ -1,16 +1,17 @@
+import {reloadTilt,suitCarry} from './suit-motion';
 import {IslandSharks} from './island-sharks';
 import {MovementCorrection} from './movement-correction';
 import {applyMapLighting} from './map-lighting';
 import {TeamRadio} from './team-radio';
 import {DogModels} from './dog-model';
-import {Locomotion,firstPersonGait} from './locomotion';
+import {Locomotion,RenderStep,firstPersonGait} from './locomotion';
 import {updateWeaponFlower} from './flower-gun';
 import {ShotFeedback} from './shot-feedback';
 import {ShotFlight} from './shot-flight';
 import {HiddenInput} from './hidden-input';
 import {TrexModels} from './trex-model';
 import {PlayerNames} from './player-names';
-import {SpawnMirrors} from './spawn-mirrors';
+import {SpawnMirrors,mirrorAim,mirrorTraceHit} from './spawn-mirrors';
 import {animateAvatarMotion,resetAvatarMotion} from './avatar-motion';
 import {ImpactMarks} from './impact-marks';
 import {DeadBodies} from './dead-bodies';
@@ -29,7 +30,7 @@ import {GameAudio} from './audio';
 import {FootstepTracker,LandingTracker,surfaceAt} from './combat-audio';
 import {ExplosionEffects} from './explosions';
 import {WorldArt,disposeGroup} from './world';
-import {animateHands} from './held-equipment';
+import {animateHands,type HeldPose} from './held-equipment';
 import {KNIFE_SWING_MS} from './knife-swing';
 import {FIRST_PERSON_SHOT_LAYER,heldPointOrigin,heldShotOrigin,weaponMuzzlePosition} from './shot-origin';
 import {MUZZLE_Z} from './weapon-models';
@@ -61,9 +62,10 @@ export class Arena {
   private bombMeshes=new Map<Team,THREE.Group>();private lastBombBeeps=new Map<Team,number>();
   private particles:{body:RAPIER.RigidBody;until:number}[]=[];
   private debrisInstances:THREE.InstancedMesh;private debrisTransform=new THREE.Object3D();
+  private renderStep=new RenderStep();
   private viewGait=new Locomotion();private gaitViewer='';
   private shotFeedback=new ShotFeedback();private predictedShots:CombatEvent[]=[];
-  private traces:{object:THREE.Line;until:number;flight?:ShotFlight;localWeapon?:keyof typeof MUZZLE_Z;worldWeapon?:keyof typeof MUZZLE_Z;shooter:string}[]=[];
+  private traces:{object:THREE.Line;until:number;flight?:ShotFlight;localWeapon?:keyof typeof MUZZLE_Z;worldWeapon?:keyof typeof MUZZLE_Z;shooter:string;mirror?:ReturnType<typeof mirrorTraceHit>}[]=[];
   private snapshots:{state:Snapshot;received:number}[]=[];private pending:Input[]=[];
   private predicted:Motion={x:0,y:0,z:0,vy:0,grounded:true,crouched:false};private keys=new Set<string>();
   private active=false;private destroyed=false;private raf=0;private last=0;private accumulator=0;private seq=0;
@@ -115,7 +117,7 @@ export class Arena {
   }
   private resetLife(weapon:Equipment){
     this.playDead=false;
-    this.movementCorrection.reset();
+    this.movementCorrection.reset();this.renderStep.reset();this.gaitViewer='';
     this.shotFeedback.reset();this.predictedShots=[];this.blur();this.weapon=weapon;this.pending=[];this.accumulator=0;this.recoil=0;this.flashUntil=this.cycleUntil=this.hurtUntil=0;this.swingStarted=-Infinity;this.reverseSlash=true;this.flash.visible=false;this.equippedAt=performance.now();this.stanceMotion=new StanceMotion();this.audio.cancelReload(this.id);this.callbacks.board(false);
     const hold=firstPersonHold(weapon);this.gun.position.set(...hold.position);this.gun.rotation.set(hold.pitch,hold.yaw,0);this.localSteps.reset();this.localLanding.reset();
   }
@@ -196,9 +198,17 @@ export class Arena {
     const shotWeapon=e.weapon;
     this.audio.shot(e.weapon,where,occluded);if(mine){this.flash.visible=true;this.flashUntil=performance.now()+55;this.recoil=gunRecoil(e.weapon);this.flash.scale.setScalar(e.weapon==='m4a1s'?.4:1);this.cycleUntil=performance.now()+(e.weapon==='marksman'?550:130);}
     const localWeapon=mine&&this.gunKind===e.weapon&&this.gunModels.has(e.weapon)?e.weapon:undefined;
+    let mirror=mirrorTraceHit(this.mapId,e.from,e.to);
+    if(mirror&&mine&&predicted){
+      // Movement smoothing can put the rendered eye behind the simulation.
+      // Use the crosshair on this same panel for both cosmetic streaks.
+      const screen=mirrorAim(this.mapId,this.camera.position,this.camera.getWorldDirection(new THREE.Vector3()));
+      if(screen?.weight===1&&screen.normal.equals(mirror.normal))mirror=screen;
+    }
+    const target=mirror?.point??new THREE.Vector3().copy(e.to);
     const addTrace=(origin:THREE.Vector3,layer:number,viewWeapon?:keyof typeof MUZZLE_Z)=>{
-      const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([origin,new THREE.Vector3(e.to.x,e.to.y,e.to.z)]),new THREE.LineBasicMaterial({color:e.team==='red'?'#ffc58a':'#d6e8ed',transparent:true,opacity:.65}));
-      line.layers.set(layer);this.scene.add(line);this.traces.push({object:line,until:Infinity,localWeapon:viewWeapon,worldWeapon:viewWeapon?undefined:shotWeapon,shooter:e.shooter});
+      const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([origin,target]),new THREE.LineBasicMaterial({color:e.team==='red'?'#ffc58a':'#d6e8ed',transparent:true,opacity:.65}));
+      line.layers.set(layer);this.scene.add(line);this.traces.push({object:line,until:Infinity,localWeapon:viewWeapon,worldWeapon:viewWeapon?undefined:shotWeapon,shooter:e.shooter,mirror});
     };
     if(localWeapon)addTrace(heldShotOrigin(this.gunModels.get(localWeapon)!,localWeapon,this.viewCamera,this.camera),FIRST_PERSON_SHOT_LAYER,localWeapon);
     const worldHeld=this.avatars.get(e.shooter)?.getObjectByName('equippedWeapon');
@@ -223,7 +233,31 @@ export class Arena {
           const held=this.avatars.get(trace.shooter)?.getObjectByName('equippedWeapon');
           origin=held?weaponMuzzlePosition(held,trace.worldWeapon!):new THREE.Vector3().fromBufferAttribute(trace.object.geometry.attributes.position,0);
         }
-        trace.flight=new ShotFlight(origin,new THREE.Vector3().fromBufferAttribute(trace.object.geometry.attributes.position,1),now);trace.until=trace.flight.until;
+        const target=trace.mirror?.point??new THREE.Vector3().fromBufferAttribute(trace.object.geometry.attributes.position,1);
+        if(trace.mirror){
+          const {normal}=trace.mirror;
+          if(trace.localWeapon){
+            // The viewmodel is a separate overlay. Move its projected origin
+            // along the same camera ray so it cannot start behind the mirror.
+            const eye=this.camera.getWorldPosition(new THREE.Vector3());
+            const forward=this.camera.getWorldDirection(new THREE.Vector3());
+            const gap=eye.dot(normal)-target.dot(normal);
+            const depth=target.dot(forward)-eye.dot(forward);
+            origin.sub(eye);
+            // At an oblique angle the side of the screen can be farther
+            // away than the hit even when both are in front of the glass.
+            if(gap>0&&depth>0){
+              const fraction=Math.max(-origin.dot(normal)/gap,origin.dot(forward)/depth);
+              if(fraction>.9)origin.multiplyScalar(.9/fraction);
+            }
+            origin.add(eye);
+          }else if(origin.dot(normal)<=target.dot(normal)){
+            // The reflected socket is inside the wall. There is no visible
+            // segment on this side of the glass, even after a camera switch.
+            origin.copy(target);trace.object.visible=false;
+          }
+        }
+        trace.flight=new ShotFlight(origin,target,now);trace.until=trace.flight.until;
       }
       trace.flight.write(trace.object.geometry,now);
       (trace.object.material as THREE.LineBasicMaterial).opacity=.65*Math.min(1,(trace.until-now)/20);
@@ -240,12 +274,12 @@ export class Arena {
   }
 
   private debris(point:{x:number;y:number;z:number},normal:{x:number;y:number;z:number},count:number,blast=0){if(!this.world||this.particles.length>54)return;for(let j=0;j<count&&this.particles.length<64;j++){const angle=Math.random()*Math.PI*2,speed=blast?(2+Math.random()*8)*Math.sqrt(blast):0;const body=this.world.createRigidBody(this.rapier!.RigidBodyDesc.dynamic().setTranslation(point.x,point.y,point.z).setLinvel(blast?Math.cos(angle)*speed:normal.x*(1+j)+(Math.random()-.5)*2,blast?2+Math.random()*8:2+j*.3,blast?Math.sin(angle)*speed:normal.z*(1+j)+(Math.random()-.5)*2));this.world.createCollider(this.rapier!.ColliderDesc.cuboid(.025,.025,.025).setRestitution(.2),body);this.particles.push({body,until:performance.now()+(blast?2200+blast*700:1100)});}}
-  private avatar(p:Player){
+  private avatar(p:Player,weapon:Equipment=p.weapon){
     let g=this.avatars.get(p.id);
     if(g&&g.userData.avatar!==(p.avatar??'ironman')){disposeGroup(g);this.avatars.delete(p.id);g=undefined;}
-    if(g){if(g.userData.weapon!==p.weapon){const old=g.getObjectByName('equippedWeapon');if(old)disposeGroup(old);this.equipAvatar(g,p.weapon,p.avatar);g.userData.firstPersonHidden=undefined;}return g;}
+    if(g){if(g.userData.weapon!==weapon){const old=g.getObjectByName('equippedWeapon');if(old)disposeGroup(old);this.equipAvatar(g,weapon,p.avatar);g.userData.firstPersonHidden=undefined;}return g;}
     g=buildAvatar(this.art,p.avatar??'ironman',p.team);
-    this.equipAvatar(g,p.weapon,p.avatar);g.traverse(o=>{if(o instanceof THREE.Mesh)o.castShadow=true;});this.avatars.set(p.id,g);this.scene.add(g);return g;
+    this.equipAvatar(g,weapon,p.avatar);g.traverse(o=>{if(o instanceof THREE.Mesh)o.castShadow=true;});this.avatars.set(p.id,g);this.scene.add(g);return g;
   }
   private equipAvatar(group:THREE.Group,weapon:Equipment,avatar:AvatarId='ironman'){equipAvatarModel(this.art,group,weapon,avatar);}
   private frame=(now:number)=>{
@@ -258,7 +292,11 @@ export class Arena {
       this.accumulator=Math.min(this.accumulator+dt,DT*3);
       while(this.accumulator>=DT){this.accumulator-=DT;const live=!!locked&&!!me&&me.hp>0&&this.snap.phase==='playing';
         const i:Input={...neutralInput(),seq:++this.seq,spawnId:me?.spawnId,scope:live&&this.scope.level?this.scope.level:undefined,forward:live?Number(this.keys.has('KeyW'))-Number(this.keys.has('KeyS')):0,strafe:live?Number(this.keys.has('KeyD'))-Number(this.keys.has('KeyA')):0,yaw:this.yaw,pitch:this.pitch,jump:live&&this.jump,sprint:live&&(this.keys.has('ShiftLeft')||this.keys.has('ShiftRight')),fire:live&&(this.fire||this.weapon==='grenade'&&this.grenadePress),reload:live&&this.reload,weapon:this.weapon,playDead:this.snap.moreFun!==false&&this.playDead,crouch:live&&(this.keys.has('ControlLeft')||this.keys.has('ControlRight')),summon:live&&this.summon,dog:live&&this.dog,spray:live&&this.spray,interact:live&&(this.interact||this.keys.has('KeyE'))};
-        this.grenadePress=this.jump=this.reload=this.interact=this.spray=this.dog=false;this.summon=false;if(me?.hp&&this.snap.phase==='playing')this.predicted=move(this.predicted,i,solids,MAPS[this.mapId].ladders);this.pending.push(i);if(this.pending.length>90)this.pending.shift();if(me&&this.snap.phase==='playing')this.predictShot(i,me,now);this.callbacks.input(i);
+        this.grenadePress=this.jump=this.reload=this.interact=this.spray=this.dog=false;this.summon=false;
+        const beforeStep=this.predicted;
+        if(me?.hp&&this.snap.phase==='playing')this.predicted=move(this.predicted,i,solids,MAPS[this.mapId].ladders);
+        this.renderStep.record(beforeStep,this.predicted);
+        this.pending.push(i);if(this.pending.length>90)this.pending.shift();if(me&&this.snap.phase==='playing')this.predictShot(i,me,now);this.callbacks.input(i);
         const gait=this.localSteps.update(this.predicted,this.seq*DT*1000,!!me?.hp&&this.snap.phase==='playing');
         const impact=this.localLanding.update(this.predicted,this.seq*DT*1000,!!me?.hp&&this.snap.phase==='playing');if(impact)this.audio.land(impact.strength,undefined,surfaceAt(this.predicted,solids,MAPS[this.mapId].water));
         if(gait)this.audio.step(gait.crouched,undefined,surfaceAt(this.predicted,solids,MAPS[this.mapId].water),gait.sprint);
@@ -271,7 +309,8 @@ export class Arena {
       this.camera.rotation.set((viewPose?.pitch??this.pitch)+(this.reduceMotion?0:this.recoil*.32+hurt*.035)+Math.sin(now*.043)*shake,(viewPose?.yaw??this.yaw)+Math.sin(now*.037)*shake*.55,this.reduceMotion?0:Math.sin(now*.06)*hurt*.012+Math.sin(now*.051)*shake*.5);
       this.audio.listener={x:this.camera.position.x,y:this.camera.position.y,z:this.camera.position.z};this.audio.yaw=viewPose?.yaw??this.yaw;
       const gaitViewer=`${viewPlayer?.id}:${viewPlayer?.spawnId}`;if(this.gaitViewer!==gaitViewer){this.gaitViewer=gaitViewer;this.viewGait=new Locomotion();}
-      const gait=this.viewGait.update(viewPose??viewMotion,viewPose?.yaw??this.yaw,dt,viewMotion.grounded,!!viewMotion.crouched,!!viewMotion.climbing),steps=firstPersonGait(gait,this.reduceMotion);
+      const localTravel=this.renderStep.sample(cameraMotion,this.accumulator/DT);
+      const gait=this.viewGait.update(viewPose??localTravel,viewPose?.yaw??this.yaw,dt,viewMotion.grounded,!!viewMotion.crouched,!!viewMotion.climbing),steps=firstPersonGait(gait,this.reduceMotion);
       if(me&&me.hp>0&&me.hp<=30&&now-this.lastBeat>1150){this.audio.heartbeat();this.lastBeat=now;}
       if(viewPlayer)this.setAppearance(viewPlayer.avatar);this.setGun(viewWeapon);const scopeLevel=spectated?(viewWeapon==='marksman'?spectated.scope??0:0):this.scope.sync(this.scopeContext());if(scopeLevel!==this.shownScope){this.shownScope=scopeLevel;this.callbacks.scope(scopeLevel);}
       const targetFov=scopeFov(scopeLevel);this.camera.fov=this.reduceMotion?targetFov:THREE.MathUtils.lerp(this.camera.fov,targetFov,Math.min(1,dt*22));if(Math.abs(this.camera.fov-targetFov)<.01)this.camera.fov=targetFov;this.camera.updateProjectionMatrix();
@@ -283,12 +322,15 @@ export class Arena {
       const planting=this.snap.bombs.find(b=>b.action?.kind==='plant'&&b.action.playerId===viewPlayer?.id)?.action;
       const plantProgress=planting?THREE.MathUtils.clamp((this.snap.time-planting.startedAt)/(planting.completeAt-planting.startedAt),0,1):0;
       const draw=this.reduceMotion?0:Math.max(0,1-(now-this.equippedAt)/240);
-      const hold=firstPersonHold(viewWeapon),stance=firstPersonStance(this.stanceMotion.update(dt,viewMotion.grounded,!!viewMotion.crouched,viewMotion.vy),this.reduceMotion);
-      this.gun.position.set(hold.position[0]+steps.x,hold.position[1]+stance.y+steps.y-draw*.14-plantProgress*.06,hold.position[2]+stance.z+steps.z+this.recoil+draw*.12);
+      const hold=firstPersonHold(viewWeapon),state=this.stanceMotion.update(dt,viewMotion.grounded,!!viewMotion.crouched,viewMotion.vy),stance=firstPersonStance(state,this.reduceMotion);
+      const carry=['ironman','ultraman','wonder-woman'].includes(this.appearance)?suitCarry(gait,state,reloadProgress,this.reduceMotion):undefined;
+      const tilt=carry?reloadTilt(reloadProgress):Math.sin(Math.PI*reloadProgress);
+      this.gun.position.set(hold.position[0]+(carry?.x??steps.x),hold.position[1]+stance.y+(carry?.y??steps.y)-draw*.14-plantProgress*.06,hold.position[2]+stance.z+(carry?.z??steps.z)+this.recoil+draw*.12);
       this.gun.rotation.y=hold.yaw;
-      this.gun.rotation.x=THREE.MathUtils.lerp(this.gun.rotation.x,hold.pitch+stance.pitch+(reloadProgress?-.3*Math.sin(Math.PI*reloadProgress):0),Math.min(1,dt*14));
-      this.gun.rotation.z=THREE.MathUtils.lerp(this.gun.rotation.z,steps.roll+(reloadProgress?-.24*Math.sin(Math.PI*reloadProgress):0),Math.min(1,dt*14));
-      const held=this.gunModels.get(viewWeapon);if(held){updateWeaponFlower(held,isGun(viewWeapon)&&!!viewPlayer?.flowerWeapons?.includes(viewWeapon),now,this.art);animateHands(held,viewWeapon,{reload:reloadProgress,throwProgress,plant:plantProgress,slash:slashProgress,reverseSlash:this.reverseSlash,reduceMotion:this.reduceMotion});const body=held.getObjectByName('equipmentBody'),action=body?.getObjectByName(viewWeapon==='marksman'?'bolt':'slide');if(action){const duration=viewWeapon==='marksman'?550:130,p=THREE.MathUtils.clamp(1-(this.cycleUntil-now)/duration,0,1);action.position.z=p>0&&p<1?Math.sin(p*Math.PI)*.055:0;}}
+      const blend=carry?1-Math.exp(-dt*17):Math.min(1,dt*14);
+      this.gun.rotation.x=THREE.MathUtils.lerp(this.gun.rotation.x,hold.pitch+stance.pitch+(carry?.pitch??0)-.3*tilt,blend);
+      this.gun.rotation.z=THREE.MathUtils.lerp(this.gun.rotation.z,steps.roll+(carry?.roll??0)-.24*tilt,blend);
+      const held=this.gunModels.get(viewWeapon);if(held){updateWeaponFlower(held,isGun(viewWeapon)&&!!viewPlayer?.flowerWeapons?.includes(viewWeapon),now,this.art,this.reduceMotion);animateHands(held,viewWeapon,{reload:reloadProgress,throwProgress,plant:plantProgress,slash:slashProgress,reverseSlash:this.reverseSlash,reduceMotion:this.reduceMotion});const body=held.getObjectByName('equipmentBody'),action=body?.getObjectByName(viewWeapon==='marksman'?'bolt':'slide');if(action){const duration=viewWeapon==='marksman'?550:130,p=THREE.MathUtils.clamp(1-(this.cycleUntil-now)/duration,0,1);action.position.z=p>0&&p<1?Math.sin(p*Math.PI)*.055:0;}}
       this.flash.visible=isGun(viewWeapon)&&now<this.flashUntil;
 
       const available=me&&me.hp?nearestPickup(me,this.snap.pickups,this.snap.time,solids):undefined;
@@ -309,21 +351,32 @@ export class Arena {
         if(bomb.status==='planted'&&left>0&&now-last>Math.max(120,left/40000*1000)){this.audio.bombBeep(bomb);this.lastBombBeeps.set(bomb.team,now);}
         const light=mesh.getObjectByName('bombLight');if(light)light.visible=bomb.status==='planted'&&now-(this.lastBombBeeps.get(bomb.team)??0)<100;
       }
+      // Resolve the visual hit before posing the reflected hands this frame.
+      for(const shot of this.predictedShots)this.combat(shot,true);
+      this.predictedShots=[];
       for(const p of this.snap.players){
-       const own=p.id===this.id,viewed=p.id===(spectated?.id??this.id),avatar=this.avatar(p),hidden=viewed&&p.hp>0;if(avatar.userData.firstPersonHidden!==hidden){avatar.traverse(o=>o.layers.set(hidden?1:0));avatar.userData.firstPersonHidden=hidden;}avatar.visible=p.hp>0||!!p.death;
-       const heldWeapon=avatar.getObjectByName('equippedWeapon');if(heldWeapon)updateWeaponFlower(heldWeapon,isGun(p.weapon)&&!!p.flowerWeapons?.includes(p.weapon),now,this.art);
+       const own=p.id===this.id,viewed=p.id===(spectated?.id??this.id),shownWeapon=viewed?viewWeapon:p.weapon,avatar=this.avatar(p,shownWeapon),hidden=viewed&&p.hp>0;if(avatar.userData.firstPersonHidden!==hidden){avatar.traverse(o=>o.layers.set(hidden?1:0));avatar.userData.firstPersonHidden=hidden;}avatar.visible=p.hp>0||!!p.death;
+       const heldWeapon=avatar.getObjectByName('equippedWeapon');if(heldWeapon)updateWeaponFlower(heldWeapon,isGun(shownWeapon)&&!!p.flowerWeapons?.includes(shownWeapon),now,this.art,this.reduceMotion);
        const serverTime=this.snap.time+now-(this.snapshots.at(-1)?.received??now);
        if(p.hp<=0||p.playingDead){if(p.death||p.playingDead)this.deadBodies.pose(avatar,p,serverTime,solids);continue;}
        if(this.deadBodies.remove(p.id)){resetAvatarMotion(avatar);const body=avatar.getObjectByName('equipmentBody');if(body)body.visible=true;}
        const previous=a?.state.players.find(q=>q.id===p.id)??p,next=b?.state.players.find(q=>q.id===p.id)??p;
        avatar.position.set(THREE.MathUtils.lerp(previous.x,next.x,t),THREE.MathUtils.lerp(previous.y,next.y,t),THREE.MathUtils.lerp(previous.z,next.z,t));
-       if(own)avatar.position.set(this.predicted.x,this.predicted.y,this.predicted.z);
+       if(own)avatar.position.set(localTravel.x,this.predicted.y,localTravel.z);
        avatar.rotation.set(0,viewed&&viewPose?viewPose.yaw:own?this.yaw:next.yaw,0);
        const remoteReload=isGun(p.weapon)&&p.reloadUntil>this.snap.time?THREE.MathUtils.clamp(1-(p.reloadUntil-this.snap.time)/WEAPONS[p.weapon].reload,0,1):0;
        const action=this.snap.bombs.find(bomb=>bomb.action?.kind==='plant'&&bomb.action.playerId===p.id)?.action;
        const remotePlant=action?THREE.MathUtils.clamp((this.snap.time-action.startedAt)/(action.completeAt-action.startedAt),0,1):0;
-       animateAvatarMotion(avatar,viewed?viewWeapon:p.weapon,viewed?{reload:reloadProgress,throwProgress,plant:plantProgress,slash:slashProgress,reverseSlash:this.reverseSlash,reduceMotion:this.reduceMotion}:{reload:remoteReload,plant:remotePlant,throwProgress:grenadeThrowProgress(p.grenadeThrow,serverTime),slash:1},dt,own?this.predicted.grounded:next.grounded,own?this.pitch:next.pitch,own?this.predicted:next);
-       if(p.weapon==='grenade'&&p.grenades===0&&!p.grenadeThrow){const body=avatar.getObjectByName('equipmentBody');if(body)body.visible=false;}
+       const pitch=viewPose&&viewed?viewPose.pitch:own?this.pitch:next.pitch;
+       const pose:HeldPose=viewed?{reload:reloadProgress,throwProgress,plant:plantProgress,slash:slashProgress,reverseSlash:this.reverseSlash,reduceMotion:this.reduceMotion}:{reload:remoteReload,plant:remotePlant,throwProgress:grenadeThrowProgress(p.grenadeThrow,serverTime),slash:1};
+       if(this.mapId==='dunes'&&isGun(shownWeapon)){
+        const pending=this.traces.find(t=>!t.flight&&t.shooter===p.id&&t.worldWeapon===shownWeapon);
+        pose.mirrorAim=pending?.mirror??(viewed
+          ?mirrorAim(this.mapId,this.camera.position,this.camera.getWorldDirection(new THREE.Vector3()))
+          :mirrorAim(this.mapId,{x:avatar.position.x,y:avatar.position.y+eyeOf(next),z:avatar.position.z},direction(avatar.rotation.y,pitch)));
+       }
+       animateAvatarMotion(avatar,shownWeapon,pose,dt,own?this.predicted.grounded:next.grounded,pitch,own?this.predicted:next);
+       if(shownWeapon==='grenade'&&p.grenades===0&&!p.grenadeThrow){const body=avatar.getObjectByName('equipmentBody');if(body)body.visible=false;}
       }
       this.dogModels.update(this.snap.dogs??[],this.snap.time+now-(this.snapshots.at(-1)?.received??now),dt,this.camera);
       this.playerNames.update(this.snap.players,this.avatars,spectated?.id??this.id,this.camera,solids,dt,now);
@@ -341,10 +394,9 @@ export class Arena {
        animateGrenadeFlight(mesh,g,dt,now,hand);
       }
       for(const [id,g] of this.grenadeMeshes)if(!this.snap.grenades.some(p=>p.id===id)){disposeGroup(g);this.grenadeMeshes.delete(id);}
-    }else if(this.tourIndex!==null){const view=tourForMap(this.mapId)[this.tourIndex];this.camera.position.set(view.eye.x,view.eye.y,view.eye.z);this.camera.lookAt(view.target.x,view.target.y,view.target.z);}else{const a=now*.000012;if(this.mapId==='dunes'){this.camera.position.set(68+Math.sin(a)*4,65,78+Math.cos(a)*3);this.camera.lookAt(0,0,-5);}else if(this.mapId==='caverns'){this.camera.position.set(26+Math.sin(a)*2,65,50+Math.cos(a)*2);this.camera.lookAt(0,-.5,0);}else if(this.mapId==='market'){this.camera.position.set(35+Math.sin(a)*3,39,40+Math.cos(a)*3);this.camera.lookAt(0,0,0);}else if(this.mapId==='island'){this.camera.position.set(63+Math.sin(a)*4,54,64+Math.cos(a)*4);this.camera.lookAt(0,0,0);}else{this.camera.position.set(28+Math.sin(a)*3,29,31+Math.cos(a)*3);this.camera.lookAt(0,0,0);}}
+    }else if(this.tourIndex!==null){const view=tourForMap(this.mapId)[this.tourIndex];this.camera.position.set(view.eye.x,view.eye.y,view.eye.z);this.camera.lookAt(view.target.x,view.target.y,view.target.z);}else{const a=now*.000012;if(this.mapId==='dunes'){this.camera.position.set(44+Math.sin(a)*4,54,53+Math.cos(a)*3);this.camera.lookAt(0,0,-5);}else if(this.mapId==='caverns'){this.camera.position.set(26+Math.sin(a)*2,65,50+Math.cos(a)*2);this.camera.lookAt(0,-.5,0);}else if(this.mapId==='market'){this.camera.position.set(35+Math.sin(a)*3,39,40+Math.cos(a)*3);this.camera.lookAt(0,0,0);}else if(this.mapId==='island'){this.camera.position.set(63+Math.sin(a)*4,54,64+Math.cos(a)*4);this.camera.lookAt(0,0,0);}else{this.camera.position.set(28+Math.sin(a)*3,29,31+Math.cos(a)*3);this.camera.lookAt(0,0,0);}}
     for(const p of this.pickups.values()){p.rotation.y=now*.0006;p.position.y=(p.userData.floor??0)+.85+Math.sin(now*.002)*.07;}
     if(this.world&&this.particles.length){this.world.timestep=Math.max(1/120,Math.min(dt,1/30));this.world.step();this.particles=this.particles.filter(p=>{if(now<p.until)return true;this.world!.removeRigidBody(p.body);return false;});for(let i=0;i<this.particles.length;i++){const p=this.particles[i],pos=p.body.translation();this.debrisTransform.position.set(pos.x,pos.y,pos.z);this.debrisTransform.quaternion.copy(p.body.rotation());this.debrisTransform.updateMatrix();this.debrisInstances.setMatrixAt(i,this.debrisTransform.matrix);}this.debrisInstances.count=this.particles.length;this.debrisInstances.instanceMatrix.needsUpdate=true;}
-    for(const shot of this.predictedShots)this.combat(shot,true);this.predictedShots=[];
     this.updateShotTraces(now);
     this.explosions.update(now);
     if(this.mapRoot&&this.snap)this.impactMarks.update(this.mapRoot,this.snap.time+now-(this.snapshots.at(-1)?.received??now));

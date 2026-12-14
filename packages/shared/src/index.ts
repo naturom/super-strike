@@ -1,4 +1,6 @@
 import type {Water} from './water';
+import {RADIUS,footprint,solidTop,floorHeightAt} from './solid-geometry';
+export {RADIUS,footprint,solidTop} from './solid-geometry';
 import {movementSolids} from './movement-solids';
 export {movementSolids} from './movement-solids';
 export {WATER_RULES,inWater,fullySubmerged,type Water} from './water';
@@ -16,7 +18,8 @@ export {JUNGLE_ISLAND,ISLAND_TREES,ISLAND_PLANTS,ISLAND_ROCKS,ISLAND_LOGS,ISLAND
 import {climbLadder,type Ladder} from './ladders';
 export {nearbyLadder,type Ladder} from './ladders';
 export {DEPOT,DEPOT_CATWALK} from './depot';
-export {DUST2,dustPoint,DUST_SCALE} from './dust2';
+export {DUST_CABLES,wallSignMount,DUST_BALCONY} from './dust-facades';
+export {DUST2,dustPoint,DUST_SCALE,DUST_FACADES} from './dust2';
 export {SCOUT_TOWER,scoutTowerRoute} from './scout-tower';
 export {FALL_DAMAGE,fallDamage} from './fall-damage';
 export {GRENADE_THROW,GRENADE_BLAST,grenadeBlastDamage,grenadeThrowProgress,grenadeReleased,type GrenadeThrow} from './grenade-throw';
@@ -52,12 +55,12 @@ export const RESPAWN_MS=5000;
 /** Health remains on a 0–100 scale, with twice the original damage tolerance. */
 export const PLAYER_HEALTH={max:100,damageScale:.5} as const;
 export const IMPACT_RULES={limit:160,bulletLifetimeMs:5000,knifeLifetimeMs:120000} as const;
-export const HEIGHT = 1.8, EYE = 1.6, CROUCH_HEIGHT = 1.1, CROUCH_EYE = .95, RADIUS = .34;
+export const HEIGHT = 1.8, EYE = 1.6, CROUCH_HEIGHT = 1.1, CROUCH_EYE = .95;
 export const WEAPONS = {
   rifle: { damage: 25, interval: 100, magazine: 30, reload: 1800, label: 'AR-30', automatic: true },
   pistol: { damage: 20, interval: 200, magazine: 12, reload: 1200, label: 'P-12', automatic: false },
   smg: { damage: 17, interval: 1000 / 900, magazine: 40, reload: 1500, label: 'V-40 SMG', automatic: true },
-  marksman: { damage: 70, interval: 650, magazine: 8, reload: 2400, label: 'AWP-8', automatic: false },
+  marksman: { damage: 120, interval: 650, magazine: 8, reload: 2400, label: 'AWP-8', automatic: false },
   ak47: { damage: 36, interval: 100, magazine: 30, reload: 2200, label: 'AK-47', automatic: true },
   m4a1s: { damage: 24, interval: 90, magazine: 20, reload: 2200, label: 'M4A1-S', automatic: true },
   p90: { damage: 15, interval: 60, magazine: 50, reload: 2400, label: 'P90', automatic: true },
@@ -105,29 +108,6 @@ export const heightOf=(p:{crouched?:boolean;playingDead?:unknown})=>p.playingDea
 export const eyeOf=(p:{crouched?:boolean;playingDead?:unknown})=>p.playingDead?.42:p.crouched?CROUCH_EYE:EYE;
 export function eyePosition(p:Vec3&{crouched?:boolean;playingDead?:{yaw:number}}):Vec3{const yaw=p.playingDead?.yaw;return {x:p.x+(yaw===undefined?0:Math.sin(yaw)*1.6),y:p.y+eyeOf(p),z:p.z+(yaw===undefined?0:Math.cos(yaw)*1.6)};}
 export function direction(yaw:number,pitch:number):Vec3{return{x:-Math.sin(yaw)*Math.cos(pitch),y:Math.sin(pitch),z:-Math.cos(yaw)*Math.cos(pitch)};}
-/** Circle/footprint test supports the hand-authored concave building outlines. */
-export function footprint(p:{x:number;z:number},b:Solid,r=RADIUS):boolean {
-  // A connected terrain surface supports the foot centre. Testing a neighbouring
-  // patch's extended plane at the foot-circle edge would recreate small ledges.
-  if(b.topPlane&&b.kind==='floor')r=Math.min(r,.001);
-  if(p.x+r<=b.x-b.w/2||p.x-r>=b.x+b.w/2||p.z+r<=b.z-b.d/2||p.z-r>=b.z+b.d/2)return false;
-  if(!b.polygon)return true;
-  let inside=false;const pts=b.polygon;
-  for(let i=0,j=pts.length-1;i<pts.length;j=i++){
-    const [ax,az]=pts[j],[bx,bz]=pts[i];
-    if((az>p.z)!==(bz>p.z)&&p.x<(bx-ax)*(p.z-az)/(bz-az)+ax)inside=!inside;
-    const dx=bx-ax,dz=bz-az,t=Math.max(0,Math.min(1,((p.x-ax)*dx+(p.z-az)*dz)/(dx*dx+dz*dz)));
-    if(r>0&&(p.x-ax-t*dx)**2+(p.z-az-t*dz)**2<r*r)return true;
-  }
-  return inside;
-}
-export function solidTop(b:Solid,p:{x:number;z:number}){
-  if(b.topPlane)return b.topPlane.offset+b.topPlane.x*p.x+b.topPlane.z*p.z;
-  if(!b.ramp)return b.y+b.h/2;
-  const size=b.ramp.axis==='x'?b.w:b.d;
-  const t=Math.max(0,Math.min(1,(p[b.ramp.axis]-b[b.ramp.axis]+size/2)/size));
-  return b.ramp.from+(b.ramp.to-b.ramp.from)*t;
-}
 export function solidGradient(b:Solid):{x:number;z:number}{
   if(b.topPlane)return b.topPlane;
   const slope=b.ramp?(b.ramp.to-b.ramp.from)/(b.ramp.axis==='x'?b.w:b.d):0;
@@ -136,7 +116,7 @@ export function solidGradient(b:Solid):{x:number;z:number}{
 export function solidBottom(b:Solid,p:{x:number;z:number}){return b.bottomPlane?b.bottomPlane.offset+b.bottomPlane.x*p.x+b.bottomPlane.z*p.z:b.y-b.h/2;}
 export function intersects(p:Vec3,b:Solid,height=HEIGHT,radius=RADIUS){return footprint(p,b,radius)&&p.y+height>solidBottom(b,p)+.0001&&p.y<solidTop(b,p)-.0001;}
 export function groundAt(p:{x:number;z:number},solids:Solid[]=SOLIDS,ceiling=Infinity){
-  let y=-Infinity;for(const b of solids)if(b.kind==='floor'&&footprint(p,b,.001)){const h=solidTop(b,p);if(h<=ceiling)y=Math.max(y,h);}return y===-Infinity?0:y;
+  return floorHeightAt(p,solids,ceiling);
 }
 export function move(p:Motion,i:Input,solids:Solid[]=SOLIDS,ladders:readonly Ladder[]=[]):Motion {
   if(i.playDead&&!p.playingDead&&p.grounded&&!p.climbing){

@@ -13,6 +13,10 @@ export function equipAvatarModel(art:WorldArt,model:THREE.Group,weapon:Equipment
  if(avatar==='ultraman')for(const shoulder of model.getObjectsByProperty('name','ultraman-shoulder-bridge'))shoulder.visible=true;
  const held=art.weapon(weapon,false,true,avatar);held.name='equippedWeapon';held.scale.setScalar(.75);
  held.position.set(0,avatar==='wonder-woman'?1.26+WONDER_WOMAN_ARM_LIFT:avatar==='ironman'?1.30:1.26,avatar==='wonder-woman'?-.45:avatar==='ironman'?-.43:-.46);
+ if(avatar==='wonder-woman'){
+  if(weapon==='knife')held.position.x=.043;
+  if(weapon==='bomb'){held.position.x=.029;held.position.z=-.476;}
+ }
  if(!['ironman','ultraman','wonder-woman'].includes(avatar))held.position.set(.25,1.14,-.22);
  if(isGun(weapon)&&['ironman','ultraman','wonder-woman'].includes(avatar)){held.position.fromArray(worldGunHold(weapon,avatar));if(avatar==='wonder-woman')held.position.y+=WONDER_WOMAN_ARM_LIFT;}
  const torso=avatarTorso(model)??model;

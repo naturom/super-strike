@@ -1,3 +1,4 @@
+import {reloadTilt} from './suit-motion';
 import * as THREE from 'three';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -7,10 +8,11 @@ import {realHandGeometry,anatomicalSkinTextures} from './character-anatomy';
 import {CHARACTER_STYLE} from './character-style';
 import {createSuitArm,updateSuitArm,refreshSuitArmAnchors} from './suit-arm';
 import {knifeSwing} from './knife-swing';
+import {suitHandProfile} from './hand-surface';
 import {createSuitGrip} from './suit-grip';
 import {WONDER_WOMAN_ARM_LIFT} from './wonder-woman-proportions';
 import {fitHandCuff} from './hand-cuff';
-import {boneClearsTorso,viewArmShoulder,viewSupportArm,wristAwareElbow} from './arm-ik';
+import {clearElbowSide,boneClearsTorso,viewArmShoulder,viewSupportArm,wristAwareElbow} from './arm-ik';
 import {gunGrip,sidearmGrip} from './weapon-grips';
 import {grenadeThrowPose} from './grenade-throw-pose';
 
@@ -29,11 +31,12 @@ function materials(art:WorldArt,avatar:AvatarId){
   const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;map.wrapS=map.wrapT=THREE.RepeatWrapping;art.textures.push(map);
   const bare=style.surface==='skin'||style.surface==='bark',armor=style.surface==='armor';
   result={avatar,fabric:art.material(style.hands,{map:style.surface==='bark'?map:null,bumpMap:armor?null:map,bumpScale:style.surface==='bark'?.004:bare?.0008:.00035,metalness:armor?style.metal:0,roughness:armor?.30:.82,...(style.surface==='skin'?anatomicalSkinTextures(art):{})}),leather:art.material(bare?style.hands:style.trim,{roughness:.76}),rubber:art.material(bare?style.hands:style.trim,{roughness:.87}),seam:art.material(bare?style.secondary:style.trim,{roughness:.85}),sleeve:art.material(bare?style.hands:style.primary,{map:style.surface==='bark'?map:null,bumpMap:armor?null:map,bumpScale:style.surface==='bark'?.006:bare?.001:.0006,metalness:armor?style.metal:.02,roughness:armor?.32:.86,...(style.surface==='skin'?anatomicalSkinTextures(art):{})}),accent:art.material(style.secondary,{metalness:style.metal,roughness:.42}),glow:art.material('#d7f5ff',{emissive:'#83d9ff',emissiveIntensity:2})};
+  if(avatar==='wonder-woman')result.rubber=art.material('#895431',{metalness:.59,roughness:.4});
   cache.set(avatar,result);return result;
 }
 const articulated=(avatar:AvatarId)=>avatar==='ironman'||avatar==='ultraman'||avatar==='wonder-woman';
 const v=(p:number[])=>new THREE.Vector3(...p as [number,number,number]);
-function rounded(parent:THREE.Group,size:number[],at:number[],mat:THREE.Material,r=.015){const m=new THREE.Mesh(new RoundedBoxGeometry(size[0],size[1],size[2],3,r),mat);m.position.copy(v(at));parent.add(m);return m;}
+function rounded(parent:THREE.Group,size:number[],at:number[],mat:THREE.Material,r=.015){const m=new THREE.Mesh(new RoundedBoxGeometry(size[0],size[1],size[2],parent.name==='articulatedIronHand'?1:3,r),mat);m.position.copy(v(at));parent.add(m);return m;}
 function oval(parent:THREE.Group,size:number[],at:number[],mat:THREE.Material){const m=new THREE.Mesh(new THREE.SphereGeometry(1,12,10),mat);m.scale.copy(v(size));m.position.copy(v(at));parent.add(m);return m;}
 function tube(parent:THREE.Group,points:number[][],radius:number,mat:THREE.Material){const path=new THREE.CatmullRomCurve3(points.map(v));const mesh=new THREE.Mesh(new THREE.TubeGeometry(path,16,radius,8,false),mat);parent.add(mesh);return mesh;}
 function limb(parent:THREE.Group,start:number[],end:number[],a:number,b:number,mat:THREE.Material){const from=v(start),to=v(end),delta=to.clone().sub(from);const mesh=new THREE.Mesh(new THREE.LatheGeometry([[a*.92,-delta.length()/2],[a,-delta.length()*.33],[(a+b)*.52,0],[b,delta.length()*.30],[b*.92,delta.length()/2]].map(([r,y])=>new THREE.Vector2(r,y)),24),mat);mesh.position.copy(from).add(to).multiplyScalar(.5);mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());parent.add(mesh);oval(parent,[b,b,b],end,mat);}
@@ -42,37 +45,82 @@ function bake(group:THREE.Group){
   group.traverse(o=>{if(o instanceof THREE.Mesh){const mat=o.material as THREE.Material;const geo=(o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone()).applyMatrix4(o.matrixWorld);const list=groups.get(mat)??[];list.push(geo);groups.set(mat,list);o.geometry.dispose();}});
   group.clear();for(const [mat,geos] of groups){const merged=mergeGeometries(geos);geos.forEach(g=>g.dispose());if(merged)group.add(new THREE.Mesh(merged,mat));}
 }
-function armoredHand(m:Materials,left:boolean,open:boolean,kind:Equipment){
+// Continuous flexible glove under the floating plates. The last section
+// uses the same wrist ellipse and tangent as the animated arm.
+function armoredCuff(g:THREE.Group,m:Materials,angles:number[]){
+ const profile=[[.039,.045,.021],[.055,.046,.024],[.071,.044,.027],[.089,.041,.026],[.103,.040,.027],[.113,.042,.029],[.120,.042,.029]];
+ const segments=angles.length,positions:number[]=[],uv:number[]=[],indices:number[]=[];
+ for(const [z,w,h] of profile){
+  for(let j=0;j<segments;j++){
+   const angle=angles[j];
+   positions.push(Math.cos(angle)*w,Math.sin(angle)*h,z);uv.push(j/segments,z);
+  }
+ }
+ for(let i=0;i<profile.length-1;i++)for(let j=0;j<segments;j++){
+  const a=i*segments+j,b=i*segments+(j+1)%segments;
+  indices.push(a,b,a+segments,b,b+segments,a+segments);
+ }
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+ geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+ geometry.setIndex(indices);geometry.computeVertexNormals();
+ g.add(new THREE.Mesh(geometry,m.rubber));
+ // Nested plates follow the curved back of the wrist.
+ for(let i=0;i<3;i++){
+  const band=new THREE.Mesh(new THREE.CylinderGeometry(1,.98,.016,20,1,true,-1.95,3.9),i===1?m.accent:m.fabric);
+  band.scale.set(.048-i*.0015,1,.032);band.rotation.x=-Math.PI/2;
+  band.position.z=.067+i*.018;g.add(band);
+ }
+}
+function armoredHand(m:Materials,left:boolean,open:boolean,kind:Equipment,angles:number[]){
  const g=new THREE.Group();g.name='articulatedIronHand';
+ const support=left&&isGun(kind)&&!isSidearm(kind);
+ // Bevel each phalanx toward a narrower flexible joint, keeping the
+ // glove beneath the plate visible only in the crease.
+ const digit=(a:number[],b:number[],r:number)=>{
+  const from=v(a),to=v(b),delta=to.clone().sub(from),half=delta.length()/2;
+  const profile=[[-1,.74],[-.82,1],[.58,.95],[.82,.90],[1,.69]];
+  const part=new THREE.Mesh(new THREE.LatheGeometry(profile.map(([z,w])=>new THREE.Vector2(r*w,half*z)),10),m.fabric);
+  part.position.lerpVectors(from,to,.5);part.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());g.add(part);
+  const joint=new THREE.Mesh(new THREE.SphereGeometry(r*.91,10,6),m.rubber);joint.position.copy(to);g.add(joint);
+ };
+ armoredCuff(g,m,angles);
  rounded(g,[.093,.043,.092],[0,0,.019],m.rubber,.012);
  rounded(g,[.088,.014,.082],[0,.027,.019],m.fabric,.009);
  for(const side of [-1,1])rounded(g,[.014,.012,.073],[side*.039,.025,.022],m.accent,.004);
  const reactor=new THREE.Mesh(new THREE.CylinderGeometry(.021,.021,.004,32),m.glow);reactor.position.set(0,-.024,.021);g.add(reactor);
  const bezel=new THREE.Mesh(new THREE.TorusGeometry(.023,.003,6,28),m.accent);bezel.rotation.x=Math.PI/2;bezel.position.set(0,-.025,.021);g.add(bezel);
  for(let i=0;i<4;i++){
-  const x=-.034+i*.023,index=(isGun(kind)||kind==='bomb')&&!left&&i===0;
+  const x=(-.034+i*.023)*(left?-1:1),index=(isGun(kind)||kind==='bomb')&&!left&&i===0;
   const front=-Math.sqrt(Math.max(.0015,.077**2-(.020-x)**2))-.041;
-  const points=isSidearm(kind)&&left?[[x,0,-.01],[x,-.012,-.062],[x,-.046,-.082],[x,-.080,-.060],[x,-.076,-.020]]:kind==='grenade'&&!left&&!open?[[x,0,-.01],[x,-.012,-.055],[x,-.050,front],[x,-.09,front]]:open?[[x,0,-.019],[x,.001,-.066],[x,-.008,-.107],[x,-.023,-.127]]:index?[[x,0,-.02],[x,-.005,-.087],[x,-.035,-.108],[x,-.052,-.080]]:[[x,0,-.02],[x,-.005,-.064],[x,-.040,-.073],[x,-.060,-.025]];
-  for(let j=0;j<points.length-1;j++){limb(g,points[j],points[j+1],.0105-j*.001,.0095-j*.001,m.fabric);oval(g,[.0105,.0105,.0105],points[j],m.rubber);}
-  rounded(g,[.019,.009,.023],[x,.028,-.026],i===0?m.accent:m.fabric,.003);
+  const points=support?[[x,0,-.01],[x,-.011,-.058],[x,-.043,-.078],[x,-.079+i*.004,-.065],[x,-.088+i*.004,-.043]]:isSidearm(kind)&&left?[[x,0,-.01],[x,-.012,-.062],[x,-.046,-.082],[x,-.080,-.060],[x,-.076,-.020]]:kind==='grenade'&&!left&&!open?[[x,0,-.01],[x,-.012,-.055],[x,-.050,front],[x,-.09,front]]:open?[[x,0,-.019],[x*1.04,-.004,-.057],[x*1.10,-.020,-.089],[x*1.08,-.044,-.105+i*.006]]:index?[[x,0,-.02],[x,-.005,-.087],[x,-.035,-.108],[x,-.052,-.080]]:[[x,0,-.02],[x,-.005,-.064],[x,-.040,-.073],[x,-.060,-.025]];
+  const curl=[.003,0,.003,.009][i];
+  for(let j=1;j<points.length;j++){
+   points[j][2]+=curl;
+   if(open)points[j][1]-=i*.005*j/3;
+   digit(points[j-1],points[j],(i===3?.010:.0116)-j*.0006);
+  }
+  const plate=rounded(g,[.020,.015,.032],[x,.020,-.026],i===0?m.accent:m.fabric,.005);
+  plate.rotation.x=-.53;
  }
- const side=left?1:-1;const thumb=isSidearm(kind)&&left?[[side*.043,0,.038],[side*.065,-.012,.005],[side*.076,-.020,-.050],[side*.078,-.025,-.10]]:isSidearm(kind)?[[side*.043,0,.038],[side*.060,-.012,.005],[side*.048,-.020,-.050],[side*.035,-.025,-.10]]:[[side*.043,0,.038],[side*.062,-.020,.003],[side*.047,-.047,-.027],[side*.024,-.054,-.035]];
- for(let i=0;i<3;i++)limb(g,thumb[i],thumb[i+1],.013-i*.001,.012-i*.001,m.fabric);
- for(let i=0;i<3;i++)rounded(g,[.091,.013,.017],[0,.014,.071+i*.016],i===1?m.accent:m.fabric,.004);
+ const side=left?1:-1;const thumb=open?[[side*.043,0,.038],[side*.062,-.012,.014],[side*.070,-.03,-.013],[side*.064,-.046,-.033]]:isSidearm(kind)&&left?[[side*.043,0,.038],[side*.065,-.012,.005],[side*.076,-.020,-.050],[side*.078,-.025,-.10]]:isSidearm(kind)?[[side*.043,0,.038],[side*.060,-.012,.005],[side*.048,-.020,-.050],[side*.035,-.025,-.10]]:[[side*.043,0,.038],[side*.062,-.020,.003],[side*.047,-.047,-.027],[side*.024,-.054,-.035]];
+ for(let i=0;i<3;i++)digit(thumb[i],thumb[i+1],.013-i*.001);
+ oval(g,[.017,.019,.026],[side*.040,0,.035],m.rubber);
  bake(g);return g;
 }
-function hand(m:Materials,left:boolean,open=false,kind:Equipment='rifle'){
+function hand(m:Materials,left:boolean,open:boolean,kind:Equipment,angles:number[]=[],firstPerson=false){
   if(m.avatar==='ironman'){
-    const result=armoredHand(m,left,open,kind);
+    const result=armoredHand(m,left,open,kind,angles);
     if(kind==='grenade'){
-      const target=armoredHand(m,left,!open,kind),meshes:THREE.Mesh[]=[];
+      const target=armoredHand(m,left,!open,kind,angles),meshes:THREE.Mesh[]=[];
       result.children.forEach((child,i)=>{const source=child as THREE.Mesh,to=target.children[i] as THREE.Mesh;if(source.geometry.attributes.position.count===to.geometry.attributes.position.count){source.geometry.morphAttributes.position=[to.geometry.attributes.position.clone()];source.geometry.morphAttributes.normal=[to.geometry.attributes.normal.clone()];source.updateMorphTargets();meshes.push(source);}});
       target.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose();});result.userData[left?'pinchingMeshes':'releaseMeshes']=meshes;
     }return result;
   }
   if(m.avatar==='ultraman'||m.avatar==='wonder-woman'){
-    if(isGun(kind))return createSuitGrip(m.fabric,left,isSidearm(kind)?left?'sidearm-support':'sidearm':left?'support':'gun',false,m.avatar==='wonder-woman');
-    if(kind==='bomb'||kind==='knife'||kind==='grenade')return createSuitGrip(m.fabric,left,left&&kind==='grenade'?'pin':kind,left&&kind!=='bomb',m.avatar==='wonder-woman');
+    const profile=suitHandProfile(m.avatar==='wonder-woman',firstPerson);
+    if(isGun(kind))return createSuitGrip(m.sleeve,angles,left,isSidearm(kind)?left?'sidearm-support':'sidearm':left?'support':'gun',false,profile);
+    if(kind==='bomb'||kind==='knife'||kind==='grenade')return createSuitGrip(m.sleeve,angles,left,left&&kind==='grenade'?'pin':kind,left&&kind!=='bomb',profile);
   }
   const g=new THREE.Group();
   let geometry=realHandGeometry(m.avatar,left,open);if(m.avatar==='wonder-woman')geometry=fitHandCuff(geometry,.028,.021);else if(m.avatar==='ultraman')geometry=fitHandCuff(geometry,.032,.023);
@@ -88,7 +136,14 @@ function hand(m:Materials,left:boolean,open=false,kind:Equipment='rifle'){
   if(m.avatar==='groot')for(let i=0;i<8;i++){const x=-.045+i*.013;tube(g,[[x,.025,.09],[x+.007,.030,.02],[x-.005,.025,-.06]],.0025,i%2?m.accent:m.seam);}
   bake(g);return g;
 }
-type IronArmRig={palm:THREE.Group;forearm:THREE.Group;upper:THREE.Group;elbow:THREE.Mesh;shoulder:THREE.Vector3;left:boolean;thirdPerson:boolean;gun?:boolean;stableElbow?:boolean;viewUp?:THREE.Vector3;viewLeft?:THREE.Vector3;skin?:THREE.Mesh;elbowTarget?:THREE.Vector3;relaxedWrist?:{position:THREE.Vector3;rotation:THREE.Quaternion;maxAngle:number}};
+type IronArmRig={palm:THREE.Group;forearm:THREE.Group;upper:THREE.Group;elbow:THREE.Object3D;shoulder:THREE.Vector3;left:boolean;thirdPerson:boolean;gun?:boolean;elbowPole?:THREE.Vector3;elbowClearance?:number;viewUp?:THREE.Vector3;viewLeft?:THREE.Vector3;skin?:THREE.Mesh;elbowTarget?:THREE.Vector3;relaxedWrist?:{position:THREE.Vector3;rotation:THREE.Quaternion;maxAngle:number}};
+// Follow the rising hand through the transfer so the wrist does not
+// hinge backwards while the elbow stays down.
+function boxPalmRotation(avatar:AvatarId,thirdPerson:boolean,raised:number){
+ const pitch=thirdPerson ? .22+.68*raised : .65+.22*raised;
+ const yaw=avatar==='wonder-woman'?-.34:-.31;
+ return [pitch,yaw,avatar==='ironman'?.80:1.38];
+}
 function syncIronArm(root:THREE.Group){
  const rig=root.userData.ironArm as IronArmRig|undefined;if(!rig)return;
  if(rig.relaxedWrist){rig.palm.position.copy(rig.relaxedWrist.position);rig.palm.quaternion.copy(rig.relaxedWrist.rotation);}
@@ -114,15 +169,20 @@ function syncIronArm(root:THREE.Group){
   const reach=Math.min(distance,upperLength+forearmLength-.0001);
   const along=(upperLength*upperLength-forearmLength*forearmLength+reach*reach)/(2*reach);
   const inverse=root.matrix.clone().invert(),source=rig.skin?.userData.anatomicalArm.sourceToHeld as THREE.Matrix4|undefined;
-  const bend=rig.stableElbow&&source?new THREE.Vector3(rig.left?-1:1,-.6,.1).transformDirection(source).transformDirection(inverse):rig.elbowTarget?rig.elbowTarget.clone().applyMatrix4(inverse).sub(shoulder):new THREE.Vector3(rig.left?-1:1,rig.skin?-1:-.2,rig.skin?-.12:-.35).transformDirection(inverse);
+  const bend=rig.elbowPole&&source?rig.elbowPole.clone().transformDirection(source).transformDirection(inverse):rig.elbowTarget?rig.elbowTarget.clone().applyMatrix4(inverse).sub(shoulder):new THREE.Vector3(rig.left?-1:1,rig.skin?-1:-.2,rig.skin?-.12:-.35).transformDirection(inverse);
   bend.addScaledVector(axis,-bend.dot(axis)).normalize();
   if(rig.skin&&!rig.thirdPerson){const handBend=handAxis.clone().addScaledVector(axis,-handAxis.dot(axis));if(handBend.lengthSq()>.01)bend.multiplyScalar(.18).add(handBend.normalize()).normalize();}
   elbow.copy(shoulder).addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,upperLength*upperLength-along*along)));
   if(rig.skin){
-   const source=rig.skin!.userData.anatomicalArm.sourceToHeld as THREE.Matrix4|undefined,toBody=source?.clone().invert().multiply(root.matrix),bodyShoulder=toBody?shoulder.clone().applyMatrix4(toBody):undefined,bodyWrist=toBody?wrist.clone().applyMatrix4(toBody):undefined;
-   const width=rig.skin.userData.style==='ironman'?.20:rig.skin.userData.style==='wonder-woman'?.17:.18,depth=rig.skin.userData.style==='ironman'?.175:.16;
-   const accept=toBody?(point:THREE.Vector3)=>{const p=point.clone().applyMatrix4(toBody!);return p.y<=bodyShoulder!.y+.035&&p.y>1.0&&(p.y>=1.43||(p.x/.235)**2+(p.z/.18)**2>=1.03)&&boneClearsTorso(bodyShoulder!,p,0,width,depth)&&boneClearsTorso(p,bodyWrist!,0,width,depth);}:undefined;
-   if(!rig.stableElbow)elbow.copy(wristAwareElbow(shoulder,wrist,elbow,handAxis,upperLength,forearmLength,rig.relaxedWrist?.maxAngle??(!rig.thirdPerson?THREE.MathUtils.degToRad(35):undefined),accept));
+   const toBody=source?.clone().invert().multiply(root.matrix);
+   if(toBody&&rig.elbowClearance){
+    clearElbowSide(elbow,shoulder,axis,along,bend,toBody,rig.left,rig.elbowClearance);
+   }else if(!rig.elbowPole){
+    const bodyShoulder=toBody?shoulder.clone().applyMatrix4(toBody):undefined,bodyWrist=toBody?wrist.clone().applyMatrix4(toBody):undefined;
+    const width=rig.skin.userData.style==='ironman'?.20:rig.skin.userData.style==='wonder-woman'?.17:.18,depth=rig.skin.userData.style==='ironman'?.175:.16;
+    const accept=toBody?(point:THREE.Vector3)=>{const p=point.clone().applyMatrix4(toBody!);return p.y<=bodyShoulder!.y+.035&&p.y>1.0&&(p.y>=1.43||(p.x/.235)**2+(p.z/.18)**2>=1.03)&&boneClearsTorso(bodyShoulder!,p,0,width,depth)&&boneClearsTorso(p,bodyWrist!,0,width,depth);}:undefined;
+    elbow.copy(wristAwareElbow(shoulder,wrist,elbow,handAxis,upperLength,forearmLength,rig.relaxedWrist?.maxAngle??(!rig.thirdPerson?THREE.MathUtils.degToRad(35):undefined),accept));
+   }
   }
  }
  const fit=(part:THREE.Group,a:THREE.Vector3,b:THREE.Vector3)=>{const delta=b.clone().sub(a);part.position.copy(a);part.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.clone().normalize());part.scale.y=delta.length();};
@@ -139,25 +199,48 @@ function syncIronArm(root:THREE.Group){
    rig.palm.updateMatrix();
   }
  }
- if(rig.skin){const clavicle=rig.shoulder.clone().add(new THREE.Vector3(rig.left?.20:-.20,.025,0)).applyMatrix4(root.matrix.clone().invert());rig.skin.userData.gloveWrist=rig.palm.matrix;rig.skin.userData.wristRadii=rig.skin.userData.style==='ironman'?[.042,.029]:rig.skin.userData.style==='wonder-woman'?[.028,.021]:rig.palm.userData.gripKind?[.034,.027]:[.032,.023];updateSuitArm(rig.skin,clavicle,shoulder,elbow,wrist);}
+ if(rig.skin){const clavicle=rig.shoulder.clone().add(new THREE.Vector3(rig.left?.20:-.20,.025,0)).applyMatrix4(root.matrix.clone().invert());rig.skin.userData.gloveWrist=rig.palm.matrix;updateSuitArm(rig.skin,clavicle,shoulder,elbow,wrist);}
 }
 function ironArm(m:Materials,left:boolean,at:number[],rotation:number[],open:boolean,thirdPerson:boolean,kind:Equipment){
- const root=new THREE.Group(),palm=hand(m,left,open,kind);palm.position.copy(v(at));palm.rotation.set(...rotation as [number,number,number]);root.add(palm);
+ const skin=createSuitArm(m.sleeve,m.accent,m.avatar as 'ironman'|'ultraman'|'wonder-woman',left,m.rubber,!thirdPerson);
+ // The arm was cut from a skinned mesh. Its edge points are irregularly
+ // spaced, so even an ellipse with the same radii can leave slits of light.
+ const shape=skin.userData.anatomicalArm;
+ const angles=[...new Set<number>(shape.wristEdge.map((i:number)=>shape.wristAngles[i]))].sort((a,b)=>a-b);
+ const root=new THREE.Group(),palm=hand(m,left,open,kind,angles,!thirdPerson);
+ palm.position.copy(v(at));palm.rotation.set(...rotation as [number,number,number]);root.add(palm);
  const forearm=new THREE.Group(),upper=new THREE.Group();root.add(forearm,upper);
- limb(forearm,[0,0,0],[0,1,0],.052,.085,m.rubber);
- if(m.avatar!=='ultraman'){
- const shell=new THREE.Mesh(new THREE.CylinderGeometry(.090,.062,.90,12,1,false),m.sleeve);shell.position.y=.50;forearm.add(shell);
- rounded(forearm,[.10,.66,.035],[0,.52,-.072],m.sleeve,.01);
- rounded(forearm,[.024,.49,.018],[0,.53,-.093],m.accent,.004);
- for(const y of [.19,.86]){const ring=new THREE.Mesh(new THREE.TorusGeometry(y<.5?.063:.088,.004,6,28),m.accent);ring.rotation.x=Math.PI/2;ring.position.y=y;forearm.add(ring);}
- for(let i=0;i<3;i++)rounded(forearm,[.045,.027,.014],[.055,.63+i*.055,-.059],m.seam,.003);
- }else{limb(forearm,[0,0,0],[0,1,0],.048,.066,m.fabric);const band=new THREE.Mesh(new THREE.CylinderGeometry(.067,.062,.20,24),m.accent);band.position.y=.78;forearm.add(band);}
- limb(upper,[0,0,0],[0,1,0],.087,.072,m.sleeve);
- bake(forearm);bake(upper);
- const elbow=new THREE.Mesh(new THREE.SphereGeometry(.065,18,12),m.sleeve);root.add(elbow);
- root.userData.ironArm={palm,forearm,upper,elbow,left,thirdPerson,gun:isGun(kind),stableElbow:thirdPerson&&kind==='grenade',shoulder:thirdPerson?(m.avatar==='wonder-woman'?new THREE.Vector3(left?-.2266666667:.3866666667,.3466666667,.5):m.avatar==='ultraman'?new THREE.Vector3(left?-.24:.4533333333,.36,.5866666667):new THREE.Vector3(left?-.32:.54,.24,.64)):new THREE.Vector3(left?-.60:.48,-.78,.76)} satisfies IronArmRig;
+ // These are IK transforms. The weighted suit mesh supplies the visible arm.
+ const elbow=new THREE.Object3D();root.add(elbow);
+ // Close reaches can have two competing elbow solutions. A torso-relative
+ // pole keeps the elbow on one continuous arc through the transfer.
+ let elbowPole:THREE.Vector3|undefined,elbowClearance:number|undefined;
+ if(thirdPerson&&left&&kind==='m249'){
+  // Drop the elbow under the hand. Keep it just outside the torso as
+  // the forearm moves back with the box.
+  const fitted=m.avatar==='wonder-woman';
+  elbowPole=new THREE.Vector3(fitted?-.40:-.35,-1,0);
+  elbowClearance=fitted?.208:m.avatar==='ironman'?.219:.202;
+ }else if(thirdPerson&&m.avatar==='wonder-woman'&&kind!=='grenade'){
+  // The outer bodice is about 16 cm from centre. Allow for the upper
+  // arm's thickness while preserving a low, relaxed bend on both sides.
+  const highReach=left&&kind==='p90';
+  elbowClearance=highReach?.222:.216;
+  const support=left&&isGun(kind)&&!isSidearm(kind);
+  elbowPole=new THREE.Vector3((left?-1:1)*(highReach?.51:support?.85:.70),-1,0);
+ }else if(thirdPerson){
+  if(kind==='grenade')elbowPole=new THREE.Vector3(left?-1:1,-.6,.1);
+  if(left&&kind==='p90'){
+   elbowPole=m.avatar==='ultraman'?new THREE.Vector3(0,-1.1,-1.2):new THREE.Vector3(-.2,-.7,-.7);
+  }
+  if(!left&&kind==='bomb'){
+   elbowPole=m.avatar==='ultraman'?new THREE.Vector3(.1,-1,-.2):new THREE.Vector3(.4,-1.2,.3);
+  }
+ }
+ root.userData.ironArm={palm,skin,forearm,upper,elbow,left,thirdPerson,gun:isGun(kind),elbowPole,elbowClearance,shoulder:thirdPerson?(m.avatar==='wonder-woman'?new THREE.Vector3(left?-.2266666667:.3866666667,.3466666667,.5):m.avatar==='ultraman'?new THREE.Vector3(left?-.24:.4533333333,.36,.5866666667):new THREE.Vector3(left?-.32:.54,.24,.64)):new THREE.Vector3(left?-.60:.48,-.78,.76)} satisfies IronArmRig;
  if((m.avatar==='wonder-woman'||m.avatar==='ultraman')&&left&&(kind==='knife'||kind==='grenade'))root.userData.ironArm.relaxedWrist={position:palm.position.clone(),rotation:palm.quaternion.clone(),maxAngle:THREE.MathUtils.degToRad(kind==='knife'?18:25)};
- if(articulated(m.avatar)){const rig=root.userData.ironArm as IronArmRig;rig.skin=createSuitArm(m.sleeve,m.accent,m.avatar as 'ironman'|'ultraman'|'wonder-woman',left,m.rubber,!thirdPerson);if(!thirdPerson&&left&&kind==='p90')rig.skin.userData.distributeForearmTwist=true;root.add(rig.skin);forearm.visible=upper.visible=elbow.visible=false;}
+ if(!thirdPerson&&left&&kind==='p90')skin.userData.distributeForearmTwist=true;
+ root.add(skin);forearm.visible=upper.visible=elbow.visible=false;
  syncIronArm(root);return root;
 }
 function arm(m:Materials,left:boolean,at:number[],rotation:number[],open=false,thirdPerson=false,kind:Equipment='rifle'){
@@ -200,12 +283,17 @@ export function addHands(art:WorldArt,body:THREE.Group,kind:Equipment,thirdPerso
   if(articulated(avatar)){
     right=[kind==='grenade'?.10:.064,kind==='knife'?0:kind==='grenade'?-.025:-.125,kind==='knife'?.045:.055];rr=[0,0,-Math.PI/2];
     if(isGun(kind)&&!isSidearm(kind)){left=[0,-.09,kind==='marksman'?-.37:kind==='smg'||kind==='p90'?-.255:-.38];lr=[0,0,Math.PI];}
-    if(isSidearm(kind)){const grip=sidearmGrip(kind);right=[...grip.right];rr=[...grip.rightRotation];left=[...gunGrip(kind).support];lr=[...grip.supportRotation];}
+    if(isSidearm(kind)){const grip=sidearmGrip(kind,thirdPerson&&avatar==='wonder-woman');right=[...grip.right];rr=[...grip.rightRotation];left=[...gunGrip(kind).support];lr=[...grip.supportRotation];}
     if(kind==='knife')body.rotation.set(0,0,0);
     if(kind==='bomb'){right=[.215,-.035,.045];left=[-.130,-.125,.05];rr=[0,0,-Math.PI/2];lr=[0,0,Math.PI];}
     if(kind==='grenade'){right=[.095,.035,.035];left=[-.22,-.045,.015];rr=[0,0,-Math.PI/2];lr=[.05,-.2,1.15];}
   }
   if(articulated(avatar)&&isGun(kind)){left=[...(thirdPerson?gunGrip(kind).worldSupport:gunGrip(kind).support)];if(!isSidearm(kind))lr=[thirdPerson?0:.35,thirdPerson?-.85:-.20,Math.PI];}
+  if(articulated(avatar)&&isGun(kind)&&!isSidearm(kind)){
+    // Angle the palm around the fore-end while keeping its authored contact.
+    if(avatar==='ironman')lr=thirdPerson?[.23,-.87,Math.PI-.20]:[.36,-.22,Math.PI-.16];
+    else if(kind!=='p90')lr=thirdPerson?[.16,-.85,Math.PI-.12]:[.35,-.20,Math.PI-.10];
+  }
   if(avatar==='ultraman'||avatar==='wonder-woman'){
     const width=avatar==='wonder-woman'?.84:1;
     if(kind==='knife'){right=[Math.sin(.85)*.034*width,.031*width,.040+Math.cos(.85)*.034*width];rr=[0,.85,0];left=[-.30,-.14,.16];lr=[.25,-.25,.3];}
@@ -213,6 +301,22 @@ export function addHands(art:WorldArt,body:THREE.Group,kind:Equipment,thirdPerso
     if(kind==='bomb'){right=[.13,-.125,-.035];left=[-.13,-.125,-.035];rr=[0,0,Math.PI];lr=[0,0,Math.PI];}
   }
   if(avatar==='ironman'&&kind==='knife'){right=[Math.sin(.85)*.034,.031,.040+Math.cos(.85)*.034];rr=[0,.85,0];left=[-.30,-.14,.16];lr=[.25,-.25,.3];}
+  // Aim the wrist toward the lowered elbow instead of leaving it level
+  // under the prop. First person has its own shoulder and wrist frame.
+  if(avatar==='wonder-woman'&&thirdPerson&&isGun(kind)&&!isSidearm(kind)){
+    rr=[kind==='p90'?.30:.47,.54,-Math.PI/2];
+    if(kind!=='m249'){left=[-.073,kind==='p90'?-.125:-.09,-.060];lr=[kind==='p90'?.23:.42,-.90,Math.PI-.10];}
+  }
+  if(articulated(avatar)&&kind==='m249'){
+    // Wrap the fingers around the same front corner in both views.
+    // The thicker gloves need a little extra room around that edge.
+    if(avatar!=='wonder-woman'){
+      left[0]-=.013;
+      left[2]-=avatar==='ironman'&&!thirdPerson?.026:.016;
+    }
+    lr=thirdPerson?(avatar==='wonder-woman'?[.16,-.43,1.58]:[.24,-.51,1.58]):[.52,-.54,1.60];
+  }
+  if(avatar==='wonder-woman'&&thirdPerson&&kind==='bomb')lr=[-.12,-.32,Math.PI];
   const r=arm(m,false,right,rr,false,thirdPerson,kind),l=arm(m,true,left,lr,kind==='knife'||kind==='grenade',thirdPerson,kind);r.name='rightArm';l.name='leftArm';root.add(r,l);
   if(kind==='grenade'){root.userData.grenadeGuard=l.userData.ironArm?.relaxedWrist;const palm=r.userData.ironArm?.palm as THREE.Group|undefined;if(palm)root.userData.grenadeRightPalm={position:palm.position.clone(),rotation:palm.quaternion.clone(),maxAngle:THREE.MathUtils.degToRad(35)};}
   if((avatar==='ultraman'||avatar==='wonder-woman'||thirdPerson&&articulated(avatar)||avatar==='ironman'&&(kind==='knife'||kind==='grenade'))&&(kind==='knife'||kind==='grenade'||kind==='bomb')){
@@ -225,31 +329,82 @@ export function addHands(art:WorldArt,body:THREE.Group,kind:Equipment,thirdPerso
   if(articulated(avatar)&&kind==='bomb'&&!thirdPerson){root.position.x=-.18;root.rotation.x=.24;}
   if(kind==='grenade'){const socket=new THREE.Object3D();socket.name='grenade-release';root.add(socket);}
   const magazine=body.getObjectByName('magazine');if(magazine)magazine.userData.restQuaternion=magazine.quaternion.clone();
-  root.userData.avatar=avatar;root.userData.thirdPerson=thirdPerson;root.userData.handRig={right:r,left:l,body,magazine};if(avatar==='wonder-woman'&&!thirdPerson)root.position.y=WONDER_WOMAN_ARM_LIFT/.75;return root;
+  root.userData.avatar=avatar;root.userData.thirdPerson=thirdPerson;root.userData.handRig={right:r,left:l,body,magazine,muzzle:thirdPerson&&isGun(kind)?body.getObjectByName('muzzle'):undefined};if(avatar==='wonder-woman'&&!thirdPerson)root.position.y=WONDER_WOMAN_ARM_LIFT/.75;return root;
 }
 /** Move a palm to an item contact point without rotating it about the equipment origin. */
-function placeIronPalm(arm:THREE.Group,at:number[],rotation:number[],weight:number){
+function placeIronPalm(arm:THREE.Group,at:number[],rotation:number[],weight:number,linearPath=false){
  const iron=arm.userData.ironArm as IronArmRig|undefined;if(!iron)return;
  const desired=new THREE.Quaternion().setFromEuler(new THREE.Euler(...rotation as [number,number,number]));
  const turn=desired.multiply(iron.palm.quaternion.clone().invert());arm.quaternion.identity().slerp(turn,weight);
- const rest=iron.palm.position.clone().applyQuaternion(arm.quaternion);arm.position.copy(v(at).sub(rest).multiplyScalar(weight));
+ const rest=iron.palm.position.clone().applyQuaternion(arm.quaternion);
+ // A long reach must interpolate the palm in prop space independently of
+ // the wrist rotation, otherwise the turn sweeps the forearm into the box.
+ if(linearPath)arm.position.copy(iron.palm.position).lerp(v(at),weight).sub(rest);
+ else arm.position.copy(v(at).sub(rest).multiplyScalar(weight));
 }
-export type HeldPose={reload:number;throwProgress:number;plant:number;slash?:number;reverseSlash?:boolean;reduceMotion?:boolean;death?:number};
+type MirrorAim={point:THREE.Vector3;weight:number};
+export type HeldPose={reload:number;throwProgress:number;plant:number;slash?:number;reverseSlash?:boolean;reduceMotion?:boolean;death?:number;mirrorAim?:MirrorAim};
+
+/** Turn the whole held rig about its centre line before solving either arm.
+ * The target is in world space, while the rig inherits the animated torso. */
+function alignMirrorPose(root:THREE.Group,aim:MirrorAim,reach:number){
+ const socket=root.userData.handRig.muzzle as THREE.Object3D|undefined;
+ if(!socket||!root.parent||reach>=1)return;
+ const offset=socket.position.clone().multiply(root.scale);
+ // Pivot near the chest. Turning about the prop origin instead leaves
+ // extended hands out of reach on steep angles, especially with sidearms.
+ const pivotZ=-root.position.z-.10;
+ const length=pivotZ-offset.z;
+ offset.z=pivotZ;
+ const pivot=offset.clone().applyQuaternion(root.quaternion).add(root.position);
+ const toward=root.parent.worldToLocal(aim.point.clone()).sub(pivot);
+ const forward=new THREE.Vector3(0,0,-1).applyQuaternion(root.quaternion);
+ // When the prop extends through the glass, keep its pose facing forward
+ // rather than letting the hands flip as the target crosses the pivot.
+ const depth=toward.dot(forward),minDepth=length*.62;
+ if(depth<minDepth)toward.addScaledVector(forward,minDepth-depth);
+ const turn=new THREE.Quaternion().setFromUnitVectors(forward,toward.normalize());
+ root.quaternion.premultiply(turn.slerp(new THREE.Quaternion(),1-aim.weight*(1-reach)));
+ root.position.copy(pivot).sub(offset.applyQuaternion(root.quaternion));
+}
 export function animateHands(root:THREE.Group,kind:Equipment,pose:HeldPose){
   const rig=root.userData.handRig as {right:THREE.Group;left:THREE.Group;body:THREE.Group;magazine?:THREE.Object3D}|undefined;if(!rig)return;
   if(root.userData.thirdPerson&&root.userData.restPosition&&root.parent){
    root.position.copy(root.userData.restPosition).add(root.userData.motionOffset??new THREE.Vector3());
    root.quaternion.copy(root.userData.restQuaternion);if(root.userData.motionRotation)root.quaternion.multiply(root.userData.motionRotation);
-   const reach=THREE.MathUtils.smoothstep(pose.reload,0,.18)*(1-THREE.MathUtils.smoothstep(pose.reload,.8,1));
+   const reach=articulated(root.userData.avatar)?reloadTilt(pose.reload):THREE.MathUtils.smoothstep(pose.reload,0,.18)*(1-THREE.MathUtils.smoothstep(pose.reload,.8,1));
+   const fitted=root.userData.avatar==='wonder-woman';
    if(isGun(kind)){
     const before=root.quaternion.clone();
+    if(fitted){
+     // Pitch about the hands. Pivoting about the prop origin pulls the
+     // forearms back into the chest as the support hand moves lower.
+     const pivot=isSidearm(kind)?.115+.16*reach:kind==='p90'?.05:.065+.14*reach;
+     root.position.z+=pivot*Math.sin(root.rotation.x);
+    }
     root.position.y+=.035*reach;root.position.z+=.015*reach;root.rotation.x-=.075*reach;root.rotation.z+=.05*reach;
     if(!isSidearm(kind)){
-      root.rotation.y+=.34*reach;
+      root.rotation.y+=(fitted?.16:.34)*reach;
       const stock=new THREE.Vector3(0,0,kind==='p90'?.31:.43).multiply(root.scale);
+      if(fitted){
+       // Lower the high transfer so the elbow can stay below the wrist.
+       root.position.z+=(kind==='p90'?-.026:.009)*reach;
+       root.position.y-=(kind==='p90'?.14:.03)*reach;
+      }
       root.position.add(stock.clone().applyQuaternion(before).sub(stock.applyQuaternion(root.quaternion)));
     }
+   }else if(fitted&&kind==='bomb'){
+    root.rotation.x*=.4;
    }
+   if(fitted&&kind==='p90'){
+    // Carry the prop forward as the hand rises, leaving the elbow room to drop.
+    root.position.x-=.033*(.36+.64*reach);
+    root.position.z-=.076*(.45+.55*reach);
+    root.position.y-=.034*(.45+.55*reach);
+    root.rotation.y+=.03*reach;
+    root.rotation.z-=.015*reach;
+   }
+   if(isGun(kind)&&pose.mirrorAim)alignMirrorPose(root,pose.mirrorAim,reach);
    refreshSuitArmAnchors(root.parent as THREE.Group,root);
   }
   const handLift=root.userData.avatar==='wonder-woman'&&!root.userData.thirdPerson?WONDER_WOMAN_ARM_LIFT/.75:0;if(handLift)root.position.y=handLift;
@@ -265,14 +420,27 @@ export function animateHands(root:THREE.Group,kind:Equipment,pose:HeldPose){
         if(!root.userData.thirdPerson){root.position.x=-.08*grab;root.position.y=(kind==='p90'?-.08:.11)*grab+handLift;}
         const grip=gunGrip(kind),top=grip.reload==='top',belt=grip.reload==='belt';
         rig.magazine.position.set((rig.magazine.userData.restX??0)-(belt?.07:0)*extract,rig.magazine.userData.restY+(top?.12:belt?-.065:isSidearm(kind)?-.11:-.16)*extract,rig.magazine.userData.restZ+(top?.045:.025)*extract);
+        if(top&&root.userData.thirdPerson&&root.userData.avatar==='wonder-woman'){
+         rig.magazine.position.x-=.099*extract;
+         rig.magazine.position.z+=.041*extract;
+        }
         if(kind==='ak47')rig.magazine.rotation.x+=.12*extract;
         rig.magazine.updateMatrix();const contact=new THREE.Vector3(...grip.magazineContact).applyMatrix4(rig.magazine.matrix);
+        const tray=belt?1-THREE.MathUtils.smoothstep(p,.15,.26)+THREE.MathUtils.smoothstep(p,.76,.88):0;
         if(belt){
-          const tray=1-THREE.MathUtils.smoothstep(p,.15,.26)+THREE.MathUtils.smoothstep(p,.76,.88);
-          contact.lerp(new THREE.Vector3(-.09,.105,-.08),Math.min(1,tray));
+          contact.lerp(new THREE.Vector3(-.13,.105,-.09),tray);
+          contact.x-=.082*4*tray*(1-tray);
         }
-        const palmRotation=isSidearm(kind)?[...sidearmGrip(kind).supportRotation]:kind==='p90'&&!root.userData.thirdPerson?[.35,-.45,Math.PI]:[root.userData.thirdPerson?0:.65,-.85,Math.PI/2];
-        placeIronPalm(rig.left,contact.toArray(),palmRotation,grab);
+        const topGrip=root.userData.avatar==='wonder-woman'?[.93,-.66,1.59]:[1.75,-.97,Math.PI/2];
+        const palmRotation=belt?boxPalmRotation(root.userData.avatar,root.userData.thirdPerson,tray):top&&root.userData.thirdPerson?topGrip:isSidearm(kind)?[...sidearmGrip(kind,root.userData.thirdPerson&&root.userData.avatar==='wonder-woman').supportRotation]:kind==='p90'&&!root.userData.thirdPerson?[.35,-.45,Math.PI]:[root.userData.thirdPerson?0:.65,-.85,Math.PI/2];
+        placeIronPalm(rig.left,contact.toArray(),palmRotation,grab,belt);
+        if(articulated(root.userData.avatar)){
+          // Swing around the equipment on approach and recovery. At full
+          // contact the glove stays entirely in magazine space.
+          const arc=4*grab*(1-grab);
+          rig.left.position.x-=(belt?.095:.043)*arc;
+          rig.left.position.y+=(top?.026:-.026)*arc;
+        }
       }
     }
   }else if(rig.magazine){rig.magazine.position.y=rig.magazine.userData.restY;rig.magazine.position.z=rig.magazine.userData.restZ;}
@@ -285,7 +453,7 @@ export function animateHands(root:THREE.Group,kind:Equipment,pose:HeldPose){
   }
 
   if(kind==='bomb'&&pose.plant>0){
-    if(articulated(root.userData.avatar)){const reach=THREE.MathUtils.smoothstep(pose.plant,0,.18);placeIronPalm(rig.right,[.075+.016*Math.sin(pose.plant*Math.PI*8),.18+.005*Math.sin(pose.plant*Math.PI*16),.035],[0,0,0],reach);}
+    if(articulated(root.userData.avatar)){const reach=THREE.MathUtils.smoothstep(pose.plant,0,.18);placeIronPalm(rig.right,[.075+.016*Math.sin(pose.plant*Math.PI*8),.18+.005*Math.sin(pose.plant*Math.PI*16),.035],root.userData.thirdPerson&&root.userData.avatar==='ironman'?[.40,.68,0]:[0,0,0],reach);}
     else{rig.right.rotation.x=Math.sin(pose.plant*Math.PI*16)*.045;rig.left.position.y=-.015*Math.sin(pose.plant*Math.PI);}
   }
   if(kind==='grenade'&&!root.userData.suitItemGrip)rig.body.visible=grenadeThrowPose(pose.throwProgress,!!root.userData.thirdPerson).held;
@@ -343,7 +511,12 @@ function animateSuitItemGrip(root:THREE.Group,rig:{right:THREE.Group;left:THREE.
  if(kind==='bomb'){
   const reach=THREE.MathUtils.smoothstep(pose.plant,0,.24),tap=pose.plant>.24?Math.sin(pose.plant*Math.PI*16):0;
   // Lift from the carrying grip, turn palm-down, then place the extended index over the keypad.
-  placeIronPalm(rig.right,[.073,.163+tap*.003,.075],[0,0,0],reach);
-  const typing=palm.userData.typingMesh as THREE.Mesh|undefined;if(typing)typing.morphTargetInfluences![0]=reach;else placeIronPalm(rig.right,[.075+.016*Math.sin(pose.plant*Math.PI*8),.18+.005*Math.sin(pose.plant*Math.PI*16),.035],[0,0,0],reach);
+  const at=new THREE.Vector3(.073,.163+tap*.003,.075);
+  const turn=root.userData.thirdPerson?new THREE.Euler(.24,.23,0):new THREE.Euler();
+  const tip=new THREE.Vector3(-.034,-.035,-.135);
+  if(root.userData.avatar==='wonder-woman')tip.multiply(new THREE.Vector3(.84,.84,.90));
+  at.add(tip).sub(tip.applyEuler(turn));
+  placeIronPalm(rig.right,at.toArray(),[turn.x,turn.y,turn.z],reach);
+  const typing=palm.userData.typingMesh as THREE.Mesh|undefined;if(typing)typing.morphTargetInfluences![0]=reach;else placeIronPalm(rig.right,[.075+.016*Math.sin(pose.plant*Math.PI*8),.18+.005*Math.sin(pose.plant*Math.PI*16),.035],root.userData.thirdPerson&&root.userData.avatar==='ironman'?[.40,.68,0]:[0,0,0],reach);
  }
 }

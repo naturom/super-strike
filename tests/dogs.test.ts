@@ -4,8 +4,9 @@ import * as THREE from 'three';
 import {DOG_RULES,DEFAULT_TEAM_AVATARS,MAPS,neutralInput,validInput,intersects,rayDog,type Player,type Input,type Dog} from '@sirocco/shared';
 import {Simulation} from '../apps/server/src/simulation';
 import {TrexNavigation} from '../apps/server/src/trex-navigation';
-import {WorldArt} from '../apps/web/components/world';
-import {DogModels} from '../apps/web/components/dog-model';
+import {disposeGroup,WorldArt} from '../apps/web/components/world';
+import {dogStrideRate} from '../apps/web/components/dog-legs';
+import {buildDog,poseDog,DogModels} from '../apps/web/components/dog-model';
 import {dogBarkSignal} from '../apps/web/components/dog-audio';
 function fixture(fun=true){const s=new Simulation([],'deathmatch',DEFAULT_TEAM_AVATARS,fun),a=s.add('a','Owner'),b=s.add('b','Enemy'),c=s.add('c','Ally');Object.assign(a,{x:0,y:0,z:8,yaw:0,protectedUntil:0});Object.assign(b,{x:0,y:0,z:-3,protectedUntil:0});Object.assign(c,{x:1,y:0,z:8,protectedUntil:0});return {s,a,b,c};}
 function send(s:Simulation,p:Player,patch:Partial<Input>={}){s.input(p.id,{...neutralInput(),seq:p.ack+1,weapon:p.weapon,...patch});s.step();}
@@ -19,13 +20,15 @@ test('each player has one dog per game, with no recharge on death, respawn or re
  for(let i=0;i<10;i++)send(s,a,{dog:true});assert.equal(s.dogs.length,1);
  s.spawn(a);send(s,a,{dog:true});assert.equal(s.dogs.length,1);assert.equal(a.dogUsed,true);
  s.disconnect(a.id);a.connected=true;send(s,a,{dog:true});assert.equal(s.dogs.length,1);
- dog(s,c);assert.equal(s.dogs.length,2);s.remove(a.id);assert.ok(s.dogs.every(d=>d.owner!==a.id));
+ dog(s,c);assert.equal(s.dogs.length,2);s.remove(a.id);assert.ok(s.dogs.includes(first));
  s.phase='finished';s.rematch();assert.equal(s.dogs.length,0);assert.equal(c.dogUsed,undefined);Object.assign(c,{x:0,y:0,z:8,yaw:0});dog(s,c);assert.equal(s.dogs.length,1);
 });
-test('dogs seek only enemies and total bite damage stays light',()=>{
+test('dogs stay alive between light attack bursts and seek only enemies',()=>{
  const {s,a,b,c}=fixture(),d=dog(s,a);let hits=0;
- for(let i=0;i<600;i++){s.step();for(const e of s.events)if(e.type==='damage'&&e.cause==='dog'){hits++;assert.equal(e.target,b.id);assert.equal(e.damage,2.5);}}
- assert.equal(hits,3);assert.equal(b.hp,92.5);assert.equal(a.hp,100);assert.equal(c.hp,100);assert.equal(s.dogs.length,0);
+ for(let i=0;i<180;i++){s.step();for(const e of s.events)if(e.type==='damage'&&e.cause==='dog'){hits++;assert.equal(e.target,b.id);assert.equal(e.damage,2.5);}}
+ assert.equal(hits,3);assert.equal(b.hp,92.5);assert.equal(a.hp,100);assert.equal(c.hp,100);assert.equal(s.dogs[0],d);
+ for(let i=180;i<960;i++)s.step();
+ assert.equal(s.dogs[0],d);assert.ok(b.hp<92.5&&b.hp>=70);assert.equal(c.hp,100);
  s.damage(a,5,{id:a.id,team:a.team},'knife',d,undefined,'dog');assert.equal(a.hp,100,'dog damage can never hit its owner, even if incorrectly requested');
 });
 test('dogs cannot bite through walls, hit elevated players or attack teammates',()=>{
@@ -50,7 +53,7 @@ test('snapshots expose deployed dogs to all viewers without exposing one beforeh
  const {s,a}=fixture(),d=dog(s,a),state=s.snapshot();assert.equal(state.dogs?.length,1);state.dogs![0].hp=0;assert.equal(d.hp,DOG_RULES.hp);assert.equal(state.players.find(p=>p.id===a.id)?.dogUsed,true);
 });
 test('dog rendering is lazy, animated, bounded, and grounded after death',()=>{
- const art=Object.create(WorldArt.prototype) as WorldArt;art.materials=[];art.textures=[];const scene=new THREE.Scene(),models=new DogModels(art,scene),d:Dog={id:'dog-test',owner:'a',team:'red',x:0,y:0,z:0,yaw:0,hp:35,state:'follow',targetId:null,attackAt:0,deadAt:0,expiresAt:22000};
+ const art=Object.create(WorldArt.prototype) as WorldArt;art.materials=[];art.textures=[];const scene=new THREE.Scene(),models=new DogModels(art,scene),d:Dog={id:'dog-test',owner:'a',team:'red',x:0,y:0,z:0,yaw:0,hp:35,state:'follow',targetId:null,attackAt:0,deadAt:0};
  models.update([],0,1/60);assert.equal(scene.children.length,0);models.update([d],0,1/60);assert.equal(scene.children.length,1);const model=scene.children[0] as THREE.Group;
  let meshes=0;model.traverse(o=>{if(o instanceof THREE.Mesh)meshes++;});assert.ok(meshes<=24);assert.ok(new THREE.Box3().setFromObject(model).min.y>-.01);
  d.hp=20;models.update([d],50,1/60);assert.ok(Math.abs(model.userData.parts.healthFill.scale.x-20/35)<1e-8);assert.equal(model.userData.parts.health.visible,true);
@@ -59,4 +62,35 @@ test('dog rendering is lazy, animated, bounded, and grounded after death',()=>{
  models.update([],1000,1/60);assert.equal(scene.children.length,0);art.destroy();
  assert.ok(rayDog({x:0,y:.45,z:-4},{x:0,y:0,z:1},{...d,hp:35}));assert.equal(rayDog({x:2,y:.45,z:-4},{x:0,y:0,z:1},{...d,hp:35}),null);
  const bark=dogBarkSignal(12000);assert.ok(bark.every(n=>Number.isFinite(n)&&Math.abs(n)<=1));assert.equal(bark[0],0);assert.equal(bark.at(-1),0);
+});
+
+test('the pug bends at the joints and keeps planted paws still in world space',()=>{
+ const art=Object.assign(Object.create(WorldArt.prototype),{materials:[],textures:[]}) as WorldArt;
+ const model=buildDog(art,'red'),mesh=model.getObjectByName('dog-legs');
+ assert.equal(model.userData.breed,'pug');
+ assert.ok(mesh instanceof THREE.SkinnedMesh);
+ const dog:Dog={id:'stride',owner:'a',team:'red',x:0,y:0,z:0,yaw:0,hp:35,state:'follow',targetId:null,attackAt:0,deadAt:0};
+ const paws=mesh.skeleton.bones.filter(b=>b.name.endsWith('-paw'));
+ assert.equal(paws.length,4);
+ const v=new THREE.Vector3(),last=paws.map(()=>new THREE.Vector3()),contacts=[0,0,0,0],lifts=[0,0,0,0];
+ for(let i=0;i<=80;i++){
+  const phase=i*Math.PI/40;
+  model.position.z=-phase/dogStrideRate;
+  poseDog(model,dog,i*3,phase,6);
+  model.updateMatrixWorld(true);
+  for(let j=0;j<mesh.geometry.attributes.position.count;j++){
+   mesh.getVertexPosition(j,v);assert.ok(v.y>=0,'leg crossed the ground plane');
+  }
+  paws.forEach((paw,index)=>{
+   paw.getWorldPosition(v);
+   if(v.y<.053&&last[index].y<.053&&i>0){
+    assert.ok(Math.abs(v.z-last[index].z)<.001,'sole slipped during stance');
+    contacts[index]++;
+   }
+   if(v.y>.12)lifts[index]++;
+   last[index].copy(v);
+  });
+ }
+ assert.ok(contacts.every(n=>n>20)&&lifts.every(n=>n>8));
+ disposeGroup(model);art.destroy();
 });

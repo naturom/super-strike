@@ -2,7 +2,7 @@ import type {Vec3,HitZone} from './index';
 
 export const GUNDAM_NAME='RX-78-2';
 // Legacy entity identifiers remain on the wire; this slot now renders the Gundam.
-export const TREX_RULES={hp:1000,limit:3,radius:.65,height:3.7,walkSpeed:2.1,huntSpeed:4.8,sight:48,biteRange:3.1,biteDamage:65,biteInterval:1300,windup:360,corpseMs:6000} as const;
+export const TREX_RULES={hp:1000,limit:3,radius:.65,height:3.7,walkSpeed:2.1,huntSpeed:4.8,biteRange:3.1,biteDamage:65,biteInterval:1300,windup:360,attackMs:720,corpseMs:6000} as const;
 export interface Trex extends Vec3 {id:string;hp:number;yaw:number;state:'roam'|'hunt'|'attack'|'dead';targetId:string|null;attackAt:number;deadAt:number;}
 // Oriented volumes follow the humanoid armour, helmet, limbs and carried shield.
 export const TREX_HIT_VOLUMES=[

@@ -1,39 +1,104 @@
 import * as THREE from 'three';
-import {mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {mergeGeometries,mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {addFittedShoulders} from './character-shoulders';
-import {wonderWomanSkirtGeometry,wonderWomanSkirtPoint} from './wonder-woman-skirt';
+import {wonderWomanSkirtGeometry,wonderWomanSkirtPoint,wonderWomanSkirtProfile} from './wonder-woman-skirt';
 import {WONDER_WOMAN_SHOULDER_CUT} from './wonder-woman-proportions';
+import {fittedArmorGeometry} from './fitted-armor';
 import type {WorldArt} from './world';
-function tessellate(source:THREE.BufferGeometry,steps:number){
- const p=source.attributes.position,out:number[]=[];for(let i=0;i<p.count;i+=3){const a=new THREE.Vector3().fromBufferAttribute(p,i),b=new THREE.Vector3().fromBufferAttribute(p,i+1).sub(a),c=new THREE.Vector3().fromBufferAttribute(p,i+2).sub(a);const emit=(u:number,v:number)=>{const q=a.clone().addScaledVector(b,u/steps).addScaledVector(c,v/steps);out.push(q.x,q.y,q.z);};for(let u=0;u<steps;u++)for(let v=0;v<steps-u;v++){emit(u,v);emit(u+1,v);emit(u,v+1);if(u+v<steps-1){emit(u+1,v);emit(u+1,v+1);emit(u,v+1);}}}source.dispose();const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(out,3));return geometry;
+
+/** A bevelled strip around a curved surface. The outer edge rolls back into
+ * the underlying costume so there's no gap at the temples or waistband. */
+function band(parent:THREE.Object3D,name:string,material:THREE.Material,sample:(u:number,t:number)=>THREE.Vector3){
+ const points:number[]=[],uv:number[]=[],index:number[]=[],rows=[0,.13,.87,1];
+ for(let i=0;i<=48;i++)for(let j=0;j<4;j++){
+  const u=i/48,t=rows[j],p=sample(u,t);p.z+=j===0||j===3?.002:0;
+  points.push(...p.toArray());uv.push(u,t);
+  if(i&&j){const a=i*4+j;index.push(a-5,a-4,a-1,a-1,a-4,a);}
+ }
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(index);g.computeVertexNormals();
+ const mesh=new THREE.Mesh(g,material);mesh.name=name;parent.add(mesh);
 }
+
+/** Blend the neck into the original torso. The lower locks have their own
+ * joint, so looking down does not lever the entire hair mesh through the back. */
+function headRig(root:THREE.Group,body:THREE.Mesh){
+ const base=new THREE.Bone(),neck=new THREE.Bone(),locks=new THREE.Bone(),head=new THREE.Group();
+ neck.name='helmetPivot';locks.name='hairSwing';
+ root.add(base);base.add(neck,locks);neck.position.y=1.507;locks.position.y=1.53;
+ neck.add(head);head.position.y=-neck.position.y;
+ base.updateMatrixWorld(true);
+ const skeleton=new THREE.Skeleton([base,neck,locks]);
+ for(const part of [...root.children]){
+  if(!(part instanceof THREE.Mesh))continue;
+  const hair=part.name==='texturedHair';
+  if(part!==body&&!hair){if(part.name.startsWith('anatomy-'))head.add(part);continue;}
+  const g=mergeVertices(part.geometry,1e-5),p=g.attributes.position;
+  const weights=new Float32Array(p.count*4),joints=new Uint16Array(p.count*4);
+  for(let i=0;i<p.count;i++){
+   // The shoulder seam shares vertices with the fixed arm anchors. Keep
+   // head rotation off the outer clavicles when looking down at the hands.
+   const y=p.getY(i),outer=THREE.MathUtils.smoothstep(Math.abs(p.getX(i)),.075,.13);
+   const w=hair?THREE.MathUtils.smoothstep(y,1.39,1.575):THREE.MathUtils.smoothstep(y,1.46+.05*outer,1.55);
+   joints[4*i]=hair?2:0;joints[4*i+1]=1;weights[4*i]=1-w;weights[4*i+1]=w;
+  }
+  g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(joints,4));g.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));
+  const mesh=new THREE.SkinnedMesh(g,part.material);mesh.name=part.name;mesh.bind(skeleton,new THREE.Matrix4());
+  if(part===body)g.addEventListener('dispose',()=>skeleton.dispose());
+  root.remove(part);part.geometry.dispose();root.add(mesh);
+ }
+ return head;
+}
+
 export function addWonderWoman(root:THREE.Group,art:WorldArt,gold:THREE.Material,red:THREE.Material,navy:THREE.Material){
  const group=new THREE.Group();group.name='wonderWomanCostume';root.add(group);
- const body=root.children.find(o=>o.name==='anatomy-Skin') as THREE.Mesh,materials=body.material as THREE.Material[];addFittedShoulders(root,group,materials[3],'wonder-woman-shoulder',false,WONDER_WOMAN_SHOULDER_CUT);
- const surface=body.geometry.attributes.position;
- body.updateWorldMatrix(true,false);const ray=new THREE.Raycaster(),frontSamples=new Map<string,number>();
- const fitted=(name:string,points:number[][],material:THREE.Material)=>{
-  const shape=new THREE.Shape();points.forEach(([x,y],i)=>i?shape.lineTo(x,y):shape.moveTo(x,y));shape.closePath();const geometry=tessellate(new THREE.ExtrudeGeometry(shape,{depth:.003,bevelEnabled:true,bevelSize:.001,bevelThickness:.001,bevelSegments:2}),name.includes('tiara')?8:4),p=geometry.attributes.position;
-  for(let i=0;i<p.count;i++){
-   const x=p.getX(i),y=p.getY(i);if(name.includes('tiara')){p.setZ(i,-.015-.16*Math.sqrt(Math.max(0,1-(x/.095)**2))-.003+p.getZ(i));continue;}
-   const key=`${x.toFixed(6)},${y.toFixed(6)}`;let front=frontSamples.get(key);
-   if(front===undefined){
-    ray.set(new THREE.Vector3(x,y,-1),new THREE.Vector3(0,0,1));const hit=ray.intersectObject(body,false)[0];
-    if(hit)front=hit.point.z;
-    else{let nearest=Infinity;front=0;for(let j=0;j<surface.count;j++){const d=(surface.getX(j)-x)**2+(surface.getY(j)-y)**2;if(d<nearest){nearest=d;front=surface.getZ(j);}}}
-    frontSamples.set(key,front);
-   }p.setZ(i,front-.005+p.getZ(i));
-  }
-  const smooth=mergeVertices(geometry,1e-5);smooth.computeVertexNormals();geometry.dispose();const mesh=new THREE.Mesh(smooth,material);mesh.name=name;group.add(mesh);
- };
- fitted('wonder-woman-eagle-trim',[[-.15,1.35],[-.055,1.31],[0,1.33],[.055,1.31],[.15,1.35],[.14,1.323],[.055,1.285],[0,1.305],[-.055,1.285],[-.14,1.323]],gold);
- fitted('wonder-woman-waist-crest',[[-.145,1.055],[0,1.01],[.145,1.055],[.145,1.035],[0,.985],[-.145,1.035]],gold);
- fitted('wonder-woman-tiara',[[-.09,1.733],[-.028,1.733],[0,1.715],[.028,1.733],[.09,1.733],[.09,1.718],[.03,1.718],[0,1.697],[-.03,1.718],[-.09,1.718]],gold);
- fitted('wonder-woman-tiara-inset',[[0,1.718],[.009,1.711],[0,1.704],[-.009,1.711]],red);
- const skirt=new THREE.Mesh(wonderWomanSkirtGeometry(),navy);skirt.name='wonder-woman-fitted-skirt';group.add(skirt);
- for(let i=0;i<12;i++){
-  const angle=i*Math.PI/6,points=Array.from({length:17},(_,row)=>wonderWomanSkirtPoint(THREE.MathUtils.lerp(1.038,.806,row/16),angle,-.0007));
-  const seam=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),24,.00055,4,false),gold);seam.name='wonder-woman-skirt-seam';group.add(seam);
+ const body=root.children.find(o=>o.name==='anatomy-Skin') as THREE.Mesh,materials=body.material as THREE.Material[];
+ addFittedShoulders(root,group,materials[3],'wonder-woman-shoulder',false,WONDER_WOMAN_SHOULDER_CUT);
+ const bronze=art.material('#825129',{metalness:.62,roughness:.42});
+ // Fit each wing directly to the original triangles. Convex sections avoid
+ // bridging across the centre or projecting onto the back of the costume.
+ const wings:THREE.BufferGeometry[]=[],detail:THREE.BufferGeometry[]=[];
+ for(const side of [-1,1]){
+  const panel=(points:number[][],offset:number)=>fittedArmorGeometry(body.geometry,points.map(([x,y])=>[side*x,y]),offset,.002);
+  wings.push(panel([[0,1.349],[.052,1.322],[.052,1.302],[0,1.327]],.006));
+  wings.push(panel([[.052,1.322],[.146,1.358],[.136,1.335],[.052,1.302]],.006));
+  wings.push(panel([[0,1.321],[.052,1.296],[.052,1.287],[0,1.311]],.005));
+  wings.push(panel([[.052,1.296],[.135,1.329],[.127,1.317],[.052,1.287]],.005));
+  detail.push(panel([[.12,1.219],[.135,1.228],[.075,1.05],[.069,1.05]],.004));
+  detail.push(panel([[.052,1.187],[.058,1.185],[.022,1.048],[.014,1.048]],.004));
  }
- const lasso=new THREE.Group();lasso.name='wonder-woman-lasso';lasso.position.set(.18,.955,0);lasso.rotation.y=.9;group.add(lasso);for(let i=0;i<4;i++){const coil=new THREE.Mesh(new THREE.TorusGeometry(.060+i*.002,.002,6,40),gold);coil.position.z=i*.002;lasso.add(coil);}
+ for(const [name,parts,mat] of [['wonder-woman-eagle-trim',wings,gold],['bodice-inlay',detail,bronze]] as const){
+  const mesh=new THREE.Mesh(mergeGeometries(parts),mat);mesh.name=name;group.add(mesh);parts.forEach(g=>g.dispose());
+ }
+ const head=headRig(root,body);
+ const forehead=(u:number,t:number)=>{
+  const angle=(u-.5)*2.78,x=.083*Math.sin(angle),a=Math.abs(x);
+  const y=1.720+.002*Math.cos(angle*2)-.018*Math.max(0,1-a/.029)+t*(.015+.006*Math.max(0,1-a/.034));
+  return new THREE.Vector3(x,y,-.017-(.144-(y-1.72)*.29)*Math.cos(angle));
+ };
+ band(head,'wonder-woman-tiara',gold,forehead);
+ const gem=new THREE.Mesh(new THREE.OctahedronGeometry(.009),red);gem.name='wonder-woman-tiara-inset';gem.position.set(0,1.716,-.163);gem.scale.set(.83,1.17,.56);head.add(gem);
+ const skirt=new THREE.Mesh(wonderWomanSkirtGeometry(),navy);skirt.name='wonder-woman-fitted-skirt';group.add(skirt);
+ band(group,'wonder-woman-waist-crest',gold,(u,t)=>{
+  const a=(u-.5)*Math.PI,y=1.026+.028*t-.033*(1-Math.min(1,Math.abs(a)*1.15)),p=wonderWomanSkirtProfile(y);
+  return new THREE.Vector3((p.width+.005)*Math.sin(a),y,p.center-(p.depth+.007)*Math.cos(a));
+ });
+ const seams:THREE.BufferGeometry[]=[];
+ for(let i=0;i<12;i++){
+  const angle=i*Math.PI/6,points=Array.from({length:17},(_,row)=>wonderWomanSkirtPoint(THREE.MathUtils.lerp(1.035,.806,row/16),angle,-.001));
+  seams.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),16,.0009,4,false));
+ }
+ const seam=new THREE.Mesh(mergeGeometries(seams),bronze);seam.name='wonder-woman-skirt-seam';group.add(seam);seams.forEach(g=>g.dispose());
+ // Wrap each coil around the actual hip profile. The clasp and coils use
+ // the very same thigh weights as the fabric underneath.
+ const coils:THREE.BufferGeometry[]=[];
+ for(let i=0;i<4;i++){
+  const curve=Array.from({length:32},(_,j)=>{
+   const t=j*Math.PI/16,r=.055+i*.0045;
+   return wonderWomanSkirtPoint(.946+r*1.22*Math.sin(t),-.57+5*r*Math.cos(t),-.009);
+  });
+  coils.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curve,true),40,.002,5,true));
+ }
+ const loop=wonderWomanSkirtPoint(1.017,-.57,-.012);
+ const clasp=new THREE.BoxGeometry(.019,.032,.012);clasp.rotateY(-.98);clasp.translate(loop.x,loop.y,loop.z);coils.push(clasp);
+ const lasso=new THREE.Mesh(mergeGeometries(coils),gold);lasso.name='wonder-woman-lasso';group.add(lasso);coils.forEach(g=>g.dispose());
 }

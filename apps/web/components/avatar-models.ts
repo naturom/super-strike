@@ -1,3 +1,4 @@
+import {ironBoot} from './iron-boot';
 import * as THREE from 'three';
 import type {AvatarId,Team} from '@sirocco/shared';
 import {characterSurface} from './character-surfaces';
@@ -12,7 +13,14 @@ import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeomet
 const palettes=new WeakMap<WorldArt,Map<AvatarId,THREE.MeshStandardMaterial[]>>();
 function palette(art:WorldArt,id:AvatarId){let cache=palettes.get(art);if(!cache){cache=new Map();palettes.set(art,cache);}let p=cache.get(id);if(p)return p;
  const style=CHARACTER_STYLE[id],armored=style.surface==='armor',surface=characterSurface(art,style);
- p=[...[style.primary,style.secondary,style.trim].map((color,i)=>art.material(color,{metalness:i===1?style.metal:armored?style.metal:.025,roughness:armored?(id==='ironman'?.8:.66):1,...surface})),art.material('#c19a7b',{roughness:.82}),art.material('#171d20',{roughness:.45}),art.material('#d9e4dd',{roughness:.28})];cache.set(id,p);return p;
+ p=[...[style.primary,style.secondary,style.trim].map((color,i)=>art.material(color,{metalness:i===1?style.metal:armored?style.metal:.025,roughness:armored?(id==='ironman'?.8:.66):1,...surface})),art.material('#c19a7b',{roughness:.82}),art.material('#171d20',{roughness:.45}),art.material('#d9e4dd',{roughness:.28})];
+ if(id==='wonder-woman'){
+  p[0].metalness=.36;p[0].roughness=.68;
+  p[1].roughness=.52;p[1].metalness=.76;
+  p[2].roughness=.92;p[2].metalness=.18;
+ }
+ if(id==='ultraman'){p[0].roughness=.91;p[1].metalness=.32;p[1].roughness=.96;}
+ cache.set(id,p);return p;
 }
 export function buildAvatar(art:WorldArt,id:AvatarId,_team:Team='red'){
  const root=new THREE.Group();root.name=id;root.userData.avatar=id;const [main,accent,dark,skin,black,white]=palette(art,id),bulky=id==='hulk'?1.26:id==='groot'?1.05:1,female=id==='wonder-woman'||id==='black-widow',flesh=id==='hulk'?main:skin;
@@ -79,6 +87,7 @@ export function buildAvatar(art:WorldArt,id:AvatarId,_team:Team='red'){
  if(!['hulk','groot','ultraman','wonder-woman'].includes(id))for(const side of [-1,1]){
   const leg=root.getObjectByName(side<0?'leftLeg':'rightLeg')!;
   const foot=root.userData.feet[leg.name],x=foot.x-leg.position.x,z=foot.z;
+  if(id==='ironman'){ironBoot(leg,x,main,accent,black);continue;}
   const bootMat=['ironman','spiderman','ultraman'].includes(id)?main:id==='wonder-woman'?accent:black;plate(leg,x,-.845,z,.137,.11,.27,bootMat,.023);
   plate(leg,x,-.885,z,.137,.025,.265,black,.012);
   limb(leg,[x,-.85,z+.04],[x,-.66,z+.07],.067,.060,bootMat);for(let i=0;i<5;i++)plate(leg,x,-.78-i*.016,z-.055,.085,.006,.009,black,.001);

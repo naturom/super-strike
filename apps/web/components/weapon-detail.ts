@@ -7,8 +7,8 @@ import type {WeaponFinish} from './weapon-models';
 const lensMaterials=new WeakMap<WorldArt,THREE.MeshPhysicalMaterial>();
 const sightMaterials=new WeakMap<WorldArt,{glass:THREE.Material;dot:THREE.Material}>();
 
-function block(g:THREE.Object3D,size:number[],at:number[],mat:THREE.Material,r=.002){const o=new THREE.Mesh(new RoundedBoxGeometry(size[0],size[1],size[2],2,Math.min(r,...size.map(x=>x/4))),mat);o.position.fromArray(at);g.add(o);return o;}
-function tube(g:THREE.Object3D,r:number,length:number,at:number[],mat:THREE.Material,axis:'x'|'y'|'z'='z',r2=r){const o=new THREE.Mesh(new THREE.CylinderGeometry(r,r2,length,32),mat);o.rotation.set(axis==='z'?Math.PI/2:0,0,axis==='x'?Math.PI/2:0);o.position.fromArray(at);g.add(o);return o;}
+function block(g:THREE.Object3D,size:number[],at:number[],mat:THREE.Material,r=.002){const o=new THREE.Mesh(new RoundedBoxGeometry(size[0],size[1],size[2],Math.min(...size)<.018?1:2,Math.min(r,...size.map(x=>x/4))),mat);o.position.fromArray(at);g.add(o);return o;}
+function tube(g:THREE.Object3D,r:number,length:number,at:number[],mat:THREE.Material,axis:'x'|'y'|'z'='z',r2=r){const o=new THREE.Mesh(new THREE.CylinderGeometry(r,r2,length,r<.009?12:24),mat);o.rotation.set(axis==='z'?Math.PI/2:0,0,axis==='x'?Math.PI/2:0);o.position.fromArray(at);g.add(o);return o;}
 function hoop(g:THREE.Object3D,r:number,t:number,at:number[],mat:THREE.Material){const o=new THREE.Mesh(new THREE.TorusGeometry(r,t,8,40),mat);o.position.fromArray(at);g.add(o);return o;}
 function fastener(g:THREE.Object3D,x:number,y:number,z:number,p:WeaponFinish){tube(g,.0048,.003,[x,y,z],p.steel,'x');const s=block(g,[.001,.0013,.0058],[x+Math.sign(x)*.002,y,z],p.recess);s.rotation.x=.55;}
 function rail(g:THREE.Object3D,p:WeaponFinish,from:number,to:number,y:number,width=.079){block(g,[width*.85,.012,from-to+.014],[0,y-.009,(from+to)/2],p.black);const count=Math.floor((from-to)/.024);for(let i=0;i<=count;i++)block(g,[width,.008,.012],[0,y,from-i*.024],p.steel,.0015);}
@@ -42,7 +42,7 @@ function reflex(art:WorldArt,g:THREE.Object3D,p:WeaponFinish,z:number){
  * remain independent so firing and reload animations still use their real parts. */
 function batch(g:THREE.Group){
  g.updateMatrixWorld(true);const byMaterial=new Map<THREE.Material,THREE.BufferGeometry[]>();
- for(const child of [...g.children])if(child instanceof THREE.Mesh){child.updateMatrix();const geo=(child.geometry.index?child.geometry.toNonIndexed():child.geometry.clone()).applyMatrix4(child.matrix),list=byMaterial.get(child.material as THREE.Material)??[];list.push(geo);byMaterial.set(child.material as THREE.Material,list);child.geometry.dispose();g.remove(child);}
+ for(const child of [...g.children])if(child instanceof THREE.Mesh&&!child.name){child.updateMatrix();const geo=(child.geometry.index?child.geometry.toNonIndexed():child.geometry.clone()).applyMatrix4(child.matrix),list=byMaterial.get(child.material as THREE.Material)??[];list.push(geo);byMaterial.set(child.material as THREE.Material,list);child.geometry.dispose();g.remove(child);}
  for(const [material,pieces] of byMaterial){const geometry=mergeGeometries(pieces);pieces.forEach(p=>p.dispose());if(geometry)g.add(new THREE.Mesh(geometry,material));}
 }
 export function batchWeaponBody(g:THREE.Group){for(const child of [...g.children])if(child instanceof THREE.Group)batchWeaponBody(child);batch(g);}
@@ -80,13 +80,13 @@ export function addGunDetails(art:WorldArt,body:THREE.Group,kind:Weapon,p:Weapon
    for(const [start,count] of [[.038,7],[-.205,5]])for(let i=0;i<count;i++){const cut=block(moving,[.002,.043,.003],[side*.042,.034,start-i*.009],p.recess,.0005);cut.rotation.x=-.20;}
    block(moving,[.003,.016,.13],[side*.040,.006,-.095],p.black,.002);
   }
-  for(const x of [-.022,.022])tube(moving,.0024,.002,[x,.109,.044],p.glass);tube(moving,.0024,.002,[0,.116,-.299],p.glass);
+  for(const x of [-.022,.022])tube(moving,.0024,.002,[x,.097,.054],p.glass);tube(moving,.0024,.002,[0,.106,-.292],p.glass);
   block(moving,[.048,.048,.003],[0,.034,.078],p.black,.006);tube(moving,.004,.002,[0,.038,.081],p.chrome);
   for(const y of [.022,.029,.036,.043])block(moving,[.037,.0015,.001],[0,y,.080],p.steel,.0003);
   block(g,[.058,.024,.105],[0,-.048,-.237],p.black);for(let i=0;i<3;i++)block(g,[.064,.008,.009],[0,-.062,-.20-i*.03],p.steel);
   block(g,[.009,.011,.047],[-.042,-.022,-.009],p.steel);tube(g,.007,.005,[-.042,-.073,.042],p.steel,'x');
   for(const side of [-1,1]){const grip=block(g,[.004,.11,.044],[side*.037,-.16,.076],p.rubber,.005);grip.rotation.x=-.25;fastener(g,side*.038,-.058,.044,p);}
-  batch(moving);features.push('reciprocating-slide','exposed-chamber','accessory-rail','serrated-slide');
+  features.push('reciprocating-slide','exposed-chamber','accessory-rail','serrated-slide');
  }
  if(kind==='smg'){
   block(g,[.080,.036,.18],[0,.048,-.078],p.black,.01);rail(g,p,.038,-.19,.078,.066);
@@ -122,6 +122,6 @@ export function addGunDetails(art:WorldArt,body:THREE.Group,kind:Weapon,p:Weapon
  const added:Partial<Record<Weapon,string[]>>={ak47:['wood-furniture','curved-steel-magazine','gas-tube','hooded-front-sight'],m4a1s:['suppressor','short-magazine'],p90:['bullpup-stock','horizontal-magazine','visible-cartridges','raised-sight-rail'],scar:['tan-receiver','folding-stock-hinge','short-762-magazine'],m249:['belt-feed','ammo-box','hinged-feed-cover','carry-handle','bipod'],deagle:['brushed-steel-slide','fixed-barrel','heavy-muzzle','rubber-grip']};
  if(added[kind])features.push(...added[kind]!);
  if(kind==='scar')reflex(art,g,p,-.11);
- const mag=body.getObjectByName('magazine');if(mag){const detail=new THREE.Group();detail.name='magazine-stampings';mag.add(detail);if(['rifle','smg','marksman','m4a1s','scar'].includes(kind))for(const side of [-1,1])for(let i=0;i<4;i++){const rib=block(detail,[.003,kind==='marksman'?.075:.145,.005],[side*.035,-.010,-.038+i*.025],p.black,.001);rib.rotation.x=kind==='rifle'?-.12:0;}batch(detail);}
- batch(g);body.userData.weaponDetails=features;
+ const mag=body.getObjectByName('magazine');if(mag){const detail=new THREE.Group();detail.name='magazine-stampings';mag.add(detail);if(['rifle','smg','marksman','m4a1s','scar'].includes(kind))for(const side of [-1,1])for(let i=0;i<4;i++){const rib=block(detail,[.003,kind==='marksman'?.075:.145,.005],[side*.035,-.010,-.038+i*.025],p.black,.001);rib.rotation.x=kind==='rifle'?-.12:0;}}
+ body.userData.weaponDetails=features;
 }

@@ -1,6 +1,7 @@
+import {TREX_RULES} from '@sirocco/shared';
 // Retain the existing audio keys so already-open clients share the same events.
 export type TrexSound='trex-roar'|'trex-bite'|'trex-step'|'trex-death';
-export function trexDuration(kind:TrexSound){return kind==='trex-roar'?2.3:kind==='trex-death'?2.7:kind==='trex-step'?.45:.55;}
+export function trexDuration(kind:TrexSound){return kind==='trex-roar'?2.3:kind==='trex-death'?2.7:kind==='trex-step'?.45:TREX_RULES.attackMs/1000;}
 export function trexSignal(rate:number,kind:TrexSound,variant=0){
  const duration=trexDuration(kind),out=new Float32Array(Math.ceil(rate*duration));let seed=7451+variant*31,low=0,phase=variant*.5;
  for(let i=0;i<out.length;i++){
@@ -9,9 +10,15 @@ export function trexSignal(rate:number,kind:TrexSound,variant=0){
    const impact=(1-Math.exp(-t/.002))*Math.exp(-t/.075),servo=Math.sin(2*Math.PI*(310*t+90*t*t))*Math.exp(-t/.15);
    sample=impact*(Math.sin(2*Math.PI*48*t)*.75+low*.75+Math.sin(2*Math.PI*133*t)*.21)+servo*.18;
   }else if(kind==='trex-bite'){
-   // Fast energy-blade sweep, metallic contact and a short low-end impact.
-   const sweep=(1-Math.exp(-t/.008))*Math.exp(-t/.11),strike=Math.max(0,t-.16);
-   sample=sweep*(Math.sin(2*Math.PI*(520*t-260*t*t))*.28+noise*.36)+Math.exp(-strike/.075)*(1-Math.exp(-strike/.002))*(Math.sin(2*Math.PI*77*strike)*.55+low*.6);
+   // The event arrives at wind-up. Peak the rush just before contact,
+   // then let the low thump ring out over the recovery.
+   const contact=TREX_RULES.windup/1000,strike=Math.max(0,t-contact);
+   const charge=Math.sin(Math.PI*Math.min(1,t/contact));
+   const sweep=Math.exp(-(((t-contact+.026)/.074)**2));
+   const thump=(1-Math.exp(-strike/.002))*Math.exp(-strike/.10);
+   sample=charge*.12*Math.sin(2*Math.PI*(115*t+240*t*t))
+    +sweep*(Math.sin(2*Math.PI*(740*t-670*t*t))*.30+noise*.45)
+    +thump*(Math.sin(2*Math.PI*67*strike)*.85+low*.8+Math.sin(2*Math.PI*134*strike)*.24);
   }else{
    const start=kind==='trex-roar',frequency=start?65+420*Math.min(1,t/1.15):60+370*Math.exp(-t*1.5);phase+=2*Math.PI*frequency/rate;
    const env=(1-Math.exp(-t/.035))*Math.exp(-t/(start?.7:.8)),motor=Math.sin(phase)+.24*Math.sin(phase*2.01)+.13*Math.sin(phase*4.02);

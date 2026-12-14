@@ -1,5 +1,25 @@
 import * as THREE from 'three';
 
+/** Rotate the bend around the shoulder-to-wrist axis. The elbow travels on
+ * its two-bone circle, so neither the grip nor the bone lengths change. */
+export function clearElbowSide(elbow:THREE.Vector3,shoulder:THREE.Vector3,axis:THREE.Vector3,along:number,bend:THREE.Vector3,toBody:THREE.Matrix4,left:boolean,clearance:number){
+ const sign=left?-1:1,m=toBody.elements;
+ // The first row maps the arm's local coordinates to torso X, including scale.
+ const outward=new THREE.Vector3(m[0],m[4],m[8]).multiplyScalar(sign);
+ if(outward.dot(elbow)+sign*m[12]>=clearance)return;
+ const center=shoulder.clone().addScaledVector(axis,along),radius=center.distanceTo(elbow);
+ const needed=clearance-outward.dot(center)-sign*m[12];
+ outward.addScaledVector(axis,-outward.dot(axis));
+ const available=outward.length()*radius;
+ if(available<1e-6)return;
+ outward.normalize();
+ // Leave room to bend down even at the limit of a cross-body reach.
+ const target=Math.min(.95,needed/available),current=bend.dot(outward);
+ if(current>=target||Math.abs(current)>.999999)return;
+ const down=bend.clone().addScaledVector(outward,-current).normalize();
+ elbow.copy(center).addScaledVector(outward,target*radius).addScaledVector(down,Math.sqrt(1-target*target)*radius);
+}
+
 /** Minimum elliptical radius along the part of a bone that passes chest height.
  * Testing only the elbow misses forearms cutting diagonally through the body. */
 export function boneClearsTorso(a:THREE.Vector3,b:THREE.Vector3,skipStart=0,width=.20,depth=.175){

@@ -37,7 +37,7 @@ export class Simulation {
     const p:Player={id,name,team,avatar:this.teamAvatars[team],x:0,y:0,z:0,vy:0,grounded:true,crouched:false,yaw:team==='red'?0:Math.PI,pitch:0,hp:100,kills:0,deaths:0,weapon:'rifle',primary:'rifle',ammo:freshAmmo(),grenades:2,reloadUntil:0,respawnAt:0,protectedUntil:0,connected:true,ack:0,spawnId:0};
     this.players.set(id,p);this.queues.set(id,[]);this.spawn(p);if(this.mode==='defusal'&&this.roundLive){p.hp=0;p.respawnAt=0;}return p;
   }
-  remove(id:string){const p=this.players.get(id);if(p&&p.hp>0&&this.phase==='playing')this.dropGuns(p);this.companions.removeOwner(id);this.flowerInventory.delete(id);this.falls.delete(id);this.waterExposure.delete(id);this.dropBomb(id);this.bombIntents.delete(id);this.players.delete(id);this.queues.delete(id);this.lastSeq.delete(id);this.nextShot.delete(id);this.trigger.delete(id);this.actions.delete(id);}
+  remove(id:string){const p=this.players.get(id);if(p&&p.hp>0&&this.phase==='playing')this.dropGuns(p);this.flowerInventory.delete(id);this.falls.delete(id);this.waterExposure.delete(id);this.dropBomb(id);this.bombIntents.delete(id);this.players.delete(id);this.queues.delete(id);this.lastSeq.delete(id);this.nextShot.delete(id);this.trigger.delete(id);this.actions.delete(id);}
   input(id:string,i:Input){
     // Sequence IDs order packets; they do not grant simulation time. After a
     // stall/rate-limit burst, accept the next newer ID rather than locking this

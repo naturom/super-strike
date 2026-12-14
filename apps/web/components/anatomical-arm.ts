@@ -1,6 +1,8 @@
+import {handUV,suitHandProfile} from './hand-surface';
 import * as THREE from 'three';
 import {mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import source from './character-arm-data.json';
+import {bindElbowContour} from './wonder-woman-elbow';
 
 type Style='ultraman'|'wonder-woman'|'ironman';
 type ArmData={position:string;normal:string;uv:string;index:string;weights:string;joints:number[][];handAxes:number[][]};
@@ -17,6 +19,10 @@ function clip(poly:number[][],distance:(v:number[])=>number,sign=1){
 }
 export function createAnatomicalArm(skin:THREE.Material,accent:THREE.Material,style:Style,left:boolean,joint:THREE.Material=skin,firstPerson=false){
  const data=source[style==='wonder-woman'?'female':'male'][left?'l':'r'] as ArmData,p=new Int16Array(bytes(data.position).buffer),n=new Int8Array(bytes(data.normal).buffer),uv=new Uint16Array(bytes(data.uv).buffer),weights=bytes(data.weights),indices=new Uint16Array(bytes(data.index).buffer),[shoulder,elbow,wrist]=data.joints.map(vector),foreAxis=wrist.clone().sub(elbow).normalize(),pole=elbow.clone().sub(shoulder).cross(foreAxis).normalize(),cut=style==='wonder-woman'?1.335:1.30,positions:number[]=[],normals:number[]=[],uvs:number[]=[],influences:number[]=[],groups:number[]=[];
+ // Split the elbow along the angle bisector. A forearm-only projection can
+ // put a black elbow seam all the way up the underside of the upper arm.
+ const bisector=elbow.clone().sub(shoulder).normalize().add(foreAxis).normalize();
+ const bendPlane=(v:number[])=>(v[0]-elbow.x)*bisector.x+(v[1]-elbow.y)*bisector.y+(v[2]-elbow.z)*bisector.z;
  const vertex=(i:number)=>[p[i*3]/10000,p[i*3+1]/10000,p[i*3+2]/10000,n[i*3]/127,n[i*3+1]/127,n[i*3+2]/127,uv[i*2]/65535,uv[i*2+1]/65535,...Array.from(weights.subarray(i*4,i*4+4),w=>w/255)];
  // Locate the original open edge where the arm joins the torso. UV splits must
  // not be mistaken for holes, so topology is welded by source position here.
@@ -27,7 +33,7 @@ export function createAnatomicalArm(skin:THREE.Material,accent:THREE.Material,st
  const along=(v:number[])=>new THREE.Vector3(v[0],v[1],v[2]).sub(elbow).dot(foreAxis),foreLength=elbow.distanceTo(wrist),emit=(poly:number[][],material:number)=>{
   const triangle=(a:number[],b:number[],c:number[],depth=0)=>{
    const edge=(p:number[],q:number[])=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);
-   if(style!=='ironman'&&depth<2&&Math.max(along(a),along(b),along(c))>foreLength-.065&&Math.max(edge(a,b),edge(b,c),edge(c,a))>.018){
+   if(depth<2&&Math.max(along(a),along(b),along(c))>foreLength-.065&&Math.max(edge(a,b),edge(b,c),edge(c,a))>.018){
     const mid=(p:number[],q:number[])=>p.map((v,k)=>(v+q[k])*.5),ab=mid(a,b),bc=mid(b,c),ca=mid(c,a);triangle(a,ab,ca,depth+1);triangle(ab,b,bc,depth+1);triangle(ca,bc,c,depth+1);triangle(ab,bc,ca,depth+1);return;
    }
    for(const v of [a,b,c]){positions.push(...v.slice(0,3));normals.push(...v.slice(3,6));uvs.push(...v.slice(6,8));influences.push(...v.slice(8,12));}groups.push(material);
@@ -37,10 +43,31 @@ export function createAnatomicalArm(skin:THREE.Material,accent:THREE.Material,st
  for(let i=0;i<indices.length;i+=3){
   const poly=clip(clip([vertex(indices[i]),vertex(indices[i+1]),vertex(indices[i+2])],v=>along(v)-foreLength-.012),v=>v[1]-(style==='wonder-woman'?1.51:1.49));if(poly.length<3)continue;
   if(style==='ironman'){
-   const jointStart=(v:number[])=>along(v)+.014,jointEnd=(v:number[])=>along(v)-.014,bicep=(v:number[])=>v[1]-1.34;
-   const top=clip(poly,jointStart);emit(clip(top,bicep),1);emit(clip(top,bicep,-1),0);emit(clip(clip(poly,jointStart,-1),jointEnd),2);emit(clip(poly,jointEnd,-1),0);
+   const jointStart=(v:number[])=>bendPlane(v)+.014,jointEnd=(v:number[])=>bendPlane(v)-.014;
+   const shoulderLine=(v:number[])=>v[1]-1.324-.30*(Math.abs(v[0])-.24);
+   const top=clip(poly,jointStart);
+   emit(clip(top,shoulderLine),1);emit(clip(top,shoulderLine,-1),0);
+   emit(clip(clip(poly,jointStart,-1),jointEnd),2);
+   // Cut the stepped gauntlet seams into the skinned arm itself. All edges
+   // inherit the same weights, including while the wrist turns over.
+   let lower=clip(poly,jointEnd,-1);
+   for(const [fraction,slot] of [[.24,0],[.262,2],[.77,0],[.79,2],[.84,1],[.86,2]]){
+    const line=(v:number[])=>along(v)-foreLength*fraction-.32*(v[1]-elbow.y+.05*fraction);
+    emit(clip(lower,line),slot);lower=clip(lower,line,-1);
+   }
+   emit(lower,0);
   }else if(style==='ultraman'){const lower=(v:number[])=>v[1]-elbow.y-.035,upper=(v:number[])=>v[1]-cut;emit(clip(poly,lower),0);emit(clip(clip(poly,lower,-1),upper),1);emit(clip(poly,upper,-1),0);}
-  else{const first=(v:number[])=>along(v)-foreLength*.50,last=(v:number[])=>along(v)-foreLength+.012;emit(clip(poly,first),0);emit(clip(clip(poly,first,-1),last),1);emit(clip(poly,last,-1),0);}
+  else{
+   // The engraved edges follow the same wrist and forearm weights as the
+   // bracer. Keep the last twelve millimetres free for the glove seam.
+   let remainder=poly;
+   for(const [fraction,material] of [[.47,0],[.50,2],[.56,1],[.585,2]]){
+    const line=(v:number[])=>along(v)-foreLength*fraction-.25*(v[1]-elbow.y+.05*fraction);
+    emit(clip(remainder,line),material);remainder=clip(remainder,line,-1);
+   }
+   const last=(v:number[])=>along(v)-foreLength+.012;
+   emit(clip(remainder,last),1);emit(clip(remainder,last,-1),0);
+  }
  }
  const geometry=new THREE.BufferGeometry(),order=groups.map((material,i)=>({material,i})).sort((a,b)=>a.material-b.material),sorted=(values:number[],size:number)=>order.flatMap(({i})=>values.slice(i*3*size,(i+1)*3*size));
  geometry.setAttribute('position',new THREE.Float32BufferAttribute(sorted(positions,3),3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(sorted(normals,3),3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(sorted(uvs,2),2));geometry.setAttribute('armWeights',new THREE.Float32BufferAttribute(sorted(influences,4),4));
@@ -50,23 +77,34 @@ export function createAnatomicalArm(skin:THREE.Material,accent:THREE.Material,st
  for(let i=0;i<rest.count;i++){const at=new THREE.Vector3().fromBufferAttribute(rest,i),distance=Math.min(Math.sqrt(Math.min(...boundary.map(p=>p.distanceToSquared(at)))),Math.abs(at.y-(style==='wonder-woman'?1.51:1.49)));pin[i]=1-THREE.MathUtils.smoothstep(distance,0,.07);if(distance<1e-6)edge.push(i);const local=at.clone().applyMatrix4(handInverse);wristAngles[i]=Math.atan2(local.y/.027,local.x/.034);const distanceToElbow=along(at.toArray());cuff[i]=THREE.MathUtils.smoothstep(distanceToElbow,foreLength-.025,foreLength+.012);if(cuff[i]>0)cuffIndices.push(i);if(Math.abs(distanceToElbow-foreLength-.012)<1e-6)wristEdge.push(i);}
  // Armour follows the anatomical silhouette, with a small shell thickness that
  // fades out at the pinned torso seam and the glove cuff.
- if(style==='ironman')for(let i=0;i<rest.count;i++){const at=new THREE.Vector3().fromBufferAttribute(rest,i),normal=new THREE.Vector3().fromBufferAttribute(welded.attributes.normal,i).normalize(),shell=.006*(1-pin[i])*(1-cuff[i]);at.addScaledVector(normal,shell);rest.setXYZ(i,at.x,at.y,at.z);}
+ if(style==='ironman')for(let i=0;i<rest.count;i++){const at=new THREE.Vector3().fromBufferAttribute(rest,i),normal=new THREE.Vector3().fromBufferAttribute(welded.attributes.normal,i).normalize(),shell=(.007+.004*THREE.MathUtils.smoothstep(at.y,1.34,1.40)+.005*Math.sin(Math.PI*THREE.MathUtils.clamp(along(at.toArray())/foreLength,0,1)))*(1-pin[i])*(1-cuff[i]);at.addScaledVector(normal,shell);rest.setXYZ(i,at.x,at.y,at.z);}
  // Camera-facing arms need more volume than distant player meshes. Expand
  // around the anatomical bone axes, gradually tapering the last half of the
- // forearm into the original wrist instead of producing an abrupt cuff bulge.
+ // forearm into the fitted wrist to avoid a pinch above the cuff.
  if(firstPerson){
+  const wristWidth=style==='wonder-woman'?1.13:1;
   const upperAxis=elbow.clone().sub(shoulder).normalize(),upperLength=shoulder.distanceTo(elbow),upperWidth=style==='ironman'?1.30:1.23,foreWidth=style==='ironman'?1.44:style==='ultraman'?1.36:1.32;
   for(let i=0;i<rest.count;i++){
    const at=new THREE.Vector3().fromBufferAttribute(rest,i),distance=at.clone().sub(elbow).dot(foreAxis),center=distance>0?elbow.clone().addScaledVector(foreAxis,distance):shoulder.clone().addScaledVector(upperAxis,THREE.MathUtils.clamp(at.clone().sub(shoulder).dot(upperAxis),0,upperLength));
    const width=THREE.MathUtils.lerp(upperWidth,foreWidth,THREE.MathUtils.smoothstep(distance,-.055,.035)),taper=1-THREE.MathUtils.smoothstep(distance/foreLength,.40,.98);
-   at.sub(center).multiplyScalar(1+(width-1)*taper).add(center);rest.setXYZ(i,at.x,at.y,at.z);
+   at.sub(center).multiplyScalar(THREE.MathUtils.lerp(wristWidth,width,taper)).add(center);rest.setXYZ(i,at.x,at.y,at.z);
   }
   welded.computeVertexNormals();
  }
- if(style==='wonder-woman')welded.setAttribute('color',new THREE.Float32BufferAttribute(new Float32Array(rest.count*3).fill(1),3));
- const mesh=new THREE.Mesh(welded,style==='ironman'?[skin,accent,joint]:[skin,accent]);mesh.name='anatomical-posed-arm';mesh.castShadow=mesh.receiveShadow=true;mesh.frustumCulled=false;
+ const profile=suitHandProfile(style==='wonder-woman',firstPerson);
+ if(style!=='ironman'){
+  const uv=welded.attributes.uv;
+  for(const i of cuffIndices){
+   const angle=wristAngles[i],weight=THREE.MathUtils.smoothstep(cuff[i],0,style==='wonder-woman'?.20:.95);
+   const [u,v]=handUV(left,profile.wrist[0]*Math.cos(angle),profile.wrist[1]*Math.sin(angle),.12+.035*(1-cuff[i]));
+   uv.setXY(i,THREE.MathUtils.lerp(uv.getX(i),u,weight),THREE.MathUtils.lerp(uv.getY(i),v,weight));
+  }
+  if(style==='wonder-woman')welded.setAttribute('color',new THREE.Float32BufferAttribute(new Float32Array(rest.count*3).fill(1),3));
+ }
+ const mesh=new THREE.Mesh(welded,style==='ultraman'?[skin,accent]:[skin,accent,joint]);mesh.name='anatomical-posed-arm';mesh.castShadow=mesh.receiveShadow=true;mesh.frustumCulled=false;
  const shape:ArmShape={position:Float32Array.from(rest.array),normal:Float32Array.from(welded.attributes.normal.array),weights:Float32Array.from(welded.attributes.armWeights.array),pin,cuff,wristAngles,cuffIndices,shoulder,elbow,wrist,upperInverse:boneFrame(shoulder,elbow,pole).invert(),lowerInverse:boneFrame(elbow,wrist,pole).invert(),handInverse,cut,foreAxis,shoulderEdge:edge,wristEdge};
- Object.assign(mesh.userData,{anatomicalArm:shape,style,left,firstPerson,radiusScale:style==='wonder-woman'?.84:1,upperLength:shoulder.distanceTo(elbow)/.75,forearmLength:foreLength/.75});return mesh;
+ if(style==='wonder-woman'&&!firstPerson)mesh.userData.elbowContour=bindElbowContour(welded,pin,elbow,foreAxis);
+ Object.assign(mesh.userData,{anatomicalArm:shape,style,left,firstPerson,wristRadii:style==='ironman'?[.042,.029]:profile.wrist,radiusScale:style==='wonder-woman'?.84:1,upperLength:shoulder.distanceTo(elbow)/.75,forearmLength:foreLength/.75});return mesh;
 }
 export function bindAnatomicalArm(mesh:THREE.Mesh,sourceToHeld:THREE.Matrix4){
  const shape=mesh.userData.anatomicalArm as ArmShape;shape.sourceToHeld=sourceToHeld;
@@ -136,17 +174,23 @@ export function poseAnatomicalArm(mesh:THREE.Mesh,shoulder:THREE.Vector3,elbow:T
  }
  // The glove and suit share the same wrist ellipse; the blend is limited to the cuff.
  if(mesh.userData.gloveWrist){
-  const frameNormal=new THREE.Matrix3().getNormalMatrix(palm),[width,depth]=mesh.userData.wristRadii??[.034,.027],handFrame=palm.clone().invert();
+  const [width,depth]=radii,handFrame=palm.clone().invert();
+  const p=new THREE.Vector3(),n=new THREE.Vector3(),original=new THREE.Vector3();
+  const frameNormal=new THREE.Matrix3().getNormalMatrix(palm);
   for(const i of shape.cuffIndices){
-   const weight=shape.cuff[i];
-   const p=new THREE.Vector3().fromBufferAttribute(out,i),angle=shape.wristAngles[i],target=new THREE.Vector3(Math.cos(angle)*width,Math.sin(angle)*depth,.12).applyMatrix4(palm),n=new THREE.Vector3(Math.cos(angle)/width,Math.sin(angle)/depth,0).applyMatrix3(frameNormal).normalize();p.lerp(target,weight);
-   if(mesh.userData.style!=='ironman'){
-    // Keep successive bracer rings behind the hand's wrist plane. Blending
-    // directly toward a tilted hand could curl the middle rings past the open
-    // end, producing a hollow lip despite a correctly aligned edge contour.
-    p.applyMatrix4(handFrame);p.z=.12+.035*(1-weight);p.applyMatrix4(palm);
+   const weight=shape.cuff[i],angle=shape.wristAngles[i],c=Math.cos(angle),s=Math.sin(angle);
+   p.fromBufferAttribute(out,i).applyMatrix4(handFrame);
+   p.x=THREE.MathUtils.lerp(p.x,width*c,weight);
+   p.y=THREE.MathUtils.lerp(p.y,depth*s,weight);
+   // Ease into the palm tangent without folding the bracer past the wrist.
+   p.z=.12+THREE.MathUtils.lerp(THREE.MathUtils.clamp(p.z-.12,.012,.060),.035,weight)*(1-weight);
+   p.applyMatrix4(palm);
+   out.setXYZ(i,p.x,p.y,p.z);
+   if(mesh.userData.style==='ironman'){
+    n.set(c/width,s/depth,0).applyMatrix3(frameNormal).normalize();
+    n.lerp(original.fromBufferAttribute(normal,i),1-weight).normalize();
+    normal.setXYZ(i,n.x,n.y,n.z);
    }
-   n.lerp(new THREE.Vector3().fromBufferAttribute(normal,i),1-weight).normalize();out.setXYZ(i,p.x,p.y,p.z);normal.setXYZ(i,n.x,n.y,n.z);
   }
  }
  if(mesh.userData.style!=='ironman'){
@@ -154,7 +198,21 @@ export function poseAnatomicalArm(mesh:THREE.Mesh,shoulder:THREE.Vector3,elbow:T
   // lighting from that surface, retaining the shared torso boundary normals.
   const seam=shape.seamNormals??=new Float32Array(shape.shoulderEdge.length*3);
   shape.shoulderEdge.forEach((i,j)=>{seam[j*3]=normal.getX(i);seam[j*3+1]=normal.getY(i);seam[j*3+2]=normal.getZ(i);});
-  mesh.geometry.computeVertexNormals();shape.shoulderEdge.forEach((i,j)=>normal.setXYZ(i,seam[j*3],seam[j*3+1],seam[j*3+2]));
+  const contour=mesh.userData.elbowContour as ReturnType<typeof bindElbowContour>|undefined;
+  contour?.pose(shoulder,elbow,wrist);
+  mesh.geometry.computeVertexNormals();
+  contour?.blendNormals();
+  shape.shoulderEdge.forEach((i,j)=>normal.setXYZ(i,seam[j*3],seam[j*3+1],seam[j*3+2]));
+ }
+ // Rebuilding surface normals above must not put a lighting seam back
+ // between the forearm and the independently animated hand.
+ if(mesh.userData.gloveWrist&&mesh.userData.style!=='ironman'){
+  const transform=new THREE.Matrix3().getNormalMatrix(palm),n=new THREE.Vector3();
+  for(const i of shape.wristEdge){
+   const a=shape.wristAngles[i];
+   n.set(Math.cos(a)/radii[0],Math.sin(a)/radii[1],0).applyMatrix3(transform).normalize();
+   normal.setXYZ(i,n.x,n.y,n.z);
+  }
  }
  out.needsUpdate=true;normal.needsUpdate=true;mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
 }

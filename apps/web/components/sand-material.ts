@@ -53,7 +53,7 @@ export function naturalSand(material:THREE.MeshStandardMaterial) {
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vSandWorld;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSandWorld = (modelMatrix * vec4(position, 1.0)).xz;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec3 sandPos = (modelMatrix * vec4(position, 1.0)).xyz;\nvSandWorld = abs(normal.y) > .5 ? sandPos.xz : vec2(abs(normal.x) > .5 ? sandPos.z : sandPos.x, sandPos.y);');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${sandSampling}`)
       .replace('#include <map_fragment>', /* glsl */`

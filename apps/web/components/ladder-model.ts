@@ -15,7 +15,7 @@ export function buildLadders(art:WorldArt,parent:THREE.Group,ladders:readonly La
     art.box(group,.14,.18,.03,steel,side*rail,y,-.545);
    }
   }
-  for(let y=ladder.bottom+.22;y<ladder.top;y+=.29)art.box(group,ladder.width,.045,.065,Math.round((y-ladder.bottom)/.29)%6===0?yellow:steel,0,y,-.34);
+  for(let y=ladder.bottom+.22;y<ladder.top;y+=.29)art.box(group,ladder.width-.055,.045,.05,Math.round((y-ladder.bottom)/.29)%6===0?yellow:steel,0,y,-.34);
   art.sign(group,ladder.side==='outside'?'RETURN ↑':'LOOKOUT ↑',-1.4,ladder.bottom+1.8,-.53,0,'#315c49',1.65);
  }
 }

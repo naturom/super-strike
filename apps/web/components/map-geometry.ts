@@ -27,7 +27,7 @@ function wallVolumes(b:Solid):Plane[][]{
   const contour=b.polygon.map(([x,z])=>new THREE.Vector2(x,z));
   return THREE.ShapeUtils.triangulateShape(contour,[]).map(indices=>{
     const pts=indices.map(i=>b.polygon![i]),area=pts.reduce((n,p,i)=>n+p[0]*pts[(i+1)%3][1]-pts[(i+1)%3][0]*p[1],0),sign=Math.sign(area);
-    const sides:Plane[]=pts.map((a,i)=>{const c=pts[(i+1)%3],dx=c[0]-a[0],dz=c[1]-a[1];return [-dz*sign,0,dx*sign,(dz*a[0]-dx*a[1])*sign];});
+    const sides:Plane[]=pts.map((a,i)=>{const c=pts[(i+1)%3],dx=c[0]-a[0],dz=c[1]-a[1],scale=sign/Math.hypot(dx,dz);return [-dz*scale,0,dx*scale,(dz*a[0]-dx*a[1])*scale];});
     return [...sides,bottomPlane(b),volumePlanes(b).at(-1)!] as Plane[];
   });
 }
@@ -39,7 +39,7 @@ export function visibleSolidGeometry(b:Solid,floors:Solid[],walls:Solid[]=[]):TH
   const source=solidGeometry(b),raw=source.index?source.toNonIndexed():source;
   const positions=raw.attributes.position,normals=raw.attributes.normal;
   const output:number[]=[],normalOutput:number[]=[],uv:number[]=[];
-  const ownIndex=floors.indexOf(b),others=floors.flatMap((other,index)=>other!==b&&Math.abs(other.x-b.x)<(other.w+b.w)/2+EPS&&Math.abs(other.z-b.z)<(other.d+b.d)/2+EPS?wallVolumes(other).map(planes=>({other,index,planes})):[]);
+  const ownIndex=floors.indexOf(b),others=floors.flatMap((other,index)=>other!==b&&Math.abs(other.y-b.y)<(other.h+b.h)/2+EPS&&Math.abs(other.x-b.x)<(other.w+b.w)/2+EPS&&Math.abs(other.z-b.z)<(other.d+b.d)/2+EPS?wallVolumes(other).map(planes=>({other,index,planes})):[]);
   // Unlike a neighbouring floor, a wall owns coincident faces unconditionally.
   for(const wall of walls)if(Math.abs(wall.x-b.x)<(wall.w+b.w)/2+EPS&&Math.abs(wall.z-b.z)<(wall.d+b.d)/2+EPS){
     for(const planes of wallVolumes(wall))others.push({other:wall,index:-1,planes});
@@ -50,6 +50,9 @@ export function visibleSolidGeometry(b:Solid,floors:Solid[],walls:Solid[]=[]):TH
     for(const {index,planes} of others){
       const next:Point[][]=[];
       for(const polygon of fragments){
+        // Skip a whole fragment when separated along any plane. Cutting it
+        // against earlier planes first creates slivers even for disjoint solids.
+        if(planes.some(plane=>polygon.every(p=>distance(p,plane)<-EPS))){next.push(polygon);continue;}
         // Coincident outward faces have one deterministic owner. Opposing
         // faces at a join are internal and are removed from both volumes.
         if(index>ownIndex&&planes.some(plane=>polygon.every(p=>Math.abs(distance(p,plane))<EPS)&&-(normal[0]*plane[0]+normal[1]*plane[1]+normal[2]*plane[2])/Math.hypot(plane[0],plane[1],plane[2])>.999)){next.push(polygon);continue;}

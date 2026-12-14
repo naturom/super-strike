@@ -7,7 +7,7 @@ export function suitFoot(source:THREE.BufferGeometry){
  const ring=[...boundary.values()],cx=ring.reduce((s,i)=>s+p.getX(i),0)/ring.length,cz=ring.reduce((s,i)=>s+p.getZ(i),0)/ring.length;
  const angle=(i:number)=>Math.atan2(p.getZ(i)-cz,p.getX(i)-cx);ring.sort((a,b)=>angle(a)-angle(b));
  let previous=ring;
- for(const [y,rx,rz,forward] of [[.16,.047,.052,0],[.115,.057,.087,.018],[.075,.065,.13,.043],[.028,.065,.135,.043],[.009,.061,.127,.043]]){
+ for(const [y,rx,rz,forward] of [[.16,.047,.052,0],[.12,.053,.076,.012],[.09,.06,.109,.032],[.064,.065,.13,.043],[.036,.066,.136,.043],[.023,.064,.134,.043],[.009,.061,.127,.043]]){
   const next:number[]=[];for(let j=0;j<ring.length;j++){const a=angle(ring[j]),at=positions.length/3;next.push(at);positions.push(cx+rx*Math.cos(a),y,cz-forward+rz*Math.sin(a));normals.push(0,1,0);uvs.push(j/ring.length,y);}
   for(let j=0;j<ring.length;j++){const k=(j+1)%ring.length;indices.push(previous[j],previous[k],next[j],next[j],previous[k],next[k]);}previous=next;
  }

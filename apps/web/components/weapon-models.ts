@@ -1,3 +1,6 @@
+import {gunFinishes,mapFinish} from './equipment-atlas';
+import {paint} from './equipment-paint';
+import {grain,shadePanel} from './model-finish';
 import * as THREE from 'three';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {isGun,type Equipment,type AvatarId} from '@sirocco/shared';
@@ -6,21 +9,24 @@ import {addGunDetails,batchWeaponBody} from './weapon-detail';
 import type {WorldArt} from './world';
 
 export const MUZZLE_Z={rifle:-.83,pistol:-.37,smg:-.64,marksman:-1.14,ak47:-.92,m4a1s:-1.04,p90:-.50,scar:-.86,m249:-1.03,deagle:-.47} as const;
-export type WeaponFinish=Record<'steel'|'edge'|'black'|'polymer'|'olive'|'rubber'|'brass'|'blade'|'glass'|'tan'|'chrome'|'recess'|'wood'|'amber',THREE.Material>;
+export type WeaponFinish=Record<'steel'|'edge'|'black'|'polymer'|'olive'|'rubber'|'brass'|'glass'|'tan'|'chrome'|'recess'|'wood'|'amber'|'wireRed'|'wireBlue'|'indicator',THREE.Material>;
 type Finish=WeaponFinish;
 const finishes=new WeakMap<WorldArt,Finish>();
 const lettering=new WeakMap<WorldArt,Map<string,THREE.MeshStandardMaterial>>();
 function palette(art:WorldArt){
   let p=finishes.get(art);if(p)return p;
-  const canvas=document.createElement('canvas');canvas.width=canvas.height=256;const c=canvas.getContext('2d')!;
-  c.fillStyle='#d1d1d1';c.fillRect(0,0,256,256);
-  for(let i=0;i<650;i++){const x=(i*97)%256,y=(i*43)%256;c.strokeStyle=`rgba(${i%3?'45,45,45':'235,235,235'},${.025+(i%5)*.012})`;c.beginPath();c.moveTo(x,y);c.lineTo(x+2+i%19,y+.3);c.stroke();}
-  const wear=new THREE.CanvasTexture(canvas);wear.wrapS=wear.wrapT=THREE.RepeatWrapping;art.textures.push(wear);
+  const wear=grain(art);
   const gripCanvas=document.createElement('canvas');gripCanvas.width=gripCanvas.height=128;const grip=gripCanvas.getContext('2d')!;grip.fillStyle='#808080';grip.fillRect(0,0,128,128);for(let y=0;y<128;y+=4)for(let x=0;x<128;x+=4){grip.fillStyle=(x*13+y*7)%11>4?'#aaa':'#555';grip.fillRect(x+(y%8?2:0),y,1.5,1.5);}const stipple=new THREE.CanvasTexture(gripCanvas);stipple.wrapS=stipple.wrapT=THREE.RepeatWrapping;art.textures.push(stipple);
-  p={steel:art.material('#3e484f',{metalness:.78,roughness:.48,roughnessMap:wear,bumpMap:wear,bumpScale:.00012}),edge:art.material('#737d82',{metalness:.88,roughness:.36}),black:art.material('#171d23',{metalness:.58,roughness:.46,roughnessMap:wear}),polymer:art.material('#333a38',{roughness:.82,bumpMap:stipple,bumpScale:.00055}),olive:art.material('#52614c',{roughness:.76,bumpMap:stipple,bumpScale:.0003}),rubber:art.material('#1c211f',{roughness:.92,bumpMap:stipple,bumpScale:.00065}),brass:art.material('#b7a065',{metalness:.7,roughness:.45}),blade:art.material('#aebbbd',{metalness:.93,roughness:.24,roughnessMap:wear}),glass:art.material('#142e36',{metalness:.55,roughness:.10,emissive:'#10262b',emissiveIntensity:.025}),tan:art.material('#766b50',{metalness:.32,roughness:.67,roughnessMap:wear}),chrome:art.material('#939d9e',{metalness:.92,roughness:.27,roughnessMap:wear}),recess:art.material('#070b10',{metalness:.15,roughness:.86}),wood:art.material('#683f25',{roughness:.6,bumpMap:wear,bumpScale:.0005}),amber:art.material('#6b6336',{metalness:.12,roughness:.42,transparent:true,opacity:.48,depthWrite:false})};
+  p={
+    wireRed:art.material('#9a3c2c',{roughness:.7}),wireBlue:art.material('#315565',{roughness:.7}),
+    indicator:art.material('#f34a25',{emissive:'#ff3010',emissiveIntensity:2}),
+    steel:art.material('#48525b',{metalness:.68,roughness:.49,roughnessMap:wear,bumpMap:wear,bumpScale:.00012}),edge:art.material('#737d82',{metalness:.88,roughness:.36}),black:art.material('#222930',{metalness:.58,roughness:.46,roughnessMap:wear}),polymer:art.material('#313939',{roughness:.82,bumpMap:stipple,bumpScale:.00055}),olive:art.material('#52614c',{roughness:.76,bumpMap:stipple,bumpScale:.0003}),rubber:art.material('#1c211f',{roughness:.92,bumpMap:stipple,bumpScale:.00065}),brass:art.material('#d7ae62',{metalness:.7,roughness:.45}),glass:art.material('#142e36',{metalness:.55,roughness:.10,emissive:'#10262b',emissiveIntensity:.025}),tan:art.material('#98805f',{metalness:.32,roughness:.67,roughnessMap:wear}),chrome:art.material('#939d9e',{metalness:.92,roughness:.27,roughnessMap:wear}),recess:art.material('#070b10',{metalness:.15,roughness:.86}),wood:art.material('#884c28',{roughness:.6,bumpMap:wear,bumpScale:.0005}),amber:art.material('#6b6336',{metalness:.12,roughness:.42,transparent:true,opacity:.48,depthWrite:false})};
+  for(const mat of [p.steel,p.edge,p.black,p.polymer,p.olive,p.rubber,p.tan,p.brass,p.wood,p.chrome]){
+    mat.vertexColors=true;
+  }
   finishes.set(art,p);return p;
 }
-function part(g:THREE.Object3D,size:number[],at:number[],mat:THREE.Material,r=.006){const mesh=new THREE.Mesh(new RoundedBoxGeometry(size[0],size[1],size[2],2,Math.min(r,...size.map(n=>n/4))),mat);mesh.position.set(...at as [number,number,number]);g.add(mesh);return mesh;}
+function part(g:THREE.Object3D,size:number[],at:number[],mat:THREE.Material,r=.006){const mesh=new THREE.Mesh(new RoundedBoxGeometry(size[0],size[1],size[2],Math.min(...size)<.018?1:2,Math.min(r,...size.map(n=>n/4))),mat);mesh.position.set(...at as [number,number,number]);g.add(mesh);return mesh;}
 function cylinder(g:THREE.Object3D,r:number,length:number,at:number[],mat:THREE.Material,axis:'x'|'y'|'z'='z',r2=r){const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r,r2,length,24),mat);if(axis==='z')mesh.rotation.x=Math.PI/2;if(axis==='x')mesh.rotation.z=Math.PI/2;mesh.position.set(...at as [number,number,number]);g.add(mesh);return mesh;}
 function ring(g:THREE.Object3D,r:number,tube:number,at:number[],mat:THREE.Material,axis:'x'|'y'|'z'='z'){const mesh=new THREE.Mesh(new THREE.TorusGeometry(r,tube,8,32),mat);if(axis==='x')mesh.rotation.y=Math.PI/2;if(axis==='y')mesh.rotation.x=Math.PI/2;mesh.position.set(...at as [number,number,number]);g.add(mesh);return mesh;}
 function profile(g:THREE.Object3D,points:number[][],width:number,mat:THREE.Material){const shape=new THREE.Shape();points.forEach(([z,y],i)=>i?shape.lineTo(-z,y):shape.moveTo(-z,y));shape.closePath();const geo=new THREE.ExtrudeGeometry(shape,{depth:width,bevelEnabled:true,bevelSize:.003,bevelThickness:.003,bevelSegments:2,steps:1,curveSegments:12});geo.rotateY(Math.PI/2);geo.translate(-width/2,0,0);const mesh=new THREE.Mesh(geo,mat);g.add(mesh);return mesh;}
@@ -32,11 +38,12 @@ function trigger(g:THREE.Object3D,p:Finish){
   cable(g,[[0,-.063,-.025],[0,-.085,-.035],[0,-.09,-.055]],p.steel,.004);
 }
 function magazine(g:THREE.Object3D,p:Finish,kind:'rifle'|'pistol'|'smg'|'marksman'){
-  const m=new THREE.Group();m.name='magazine';const pistol=kind==='pistol';m.position.set(0,pistol?-.18:-.14,pistol?.025:-.15);m.userData.restY=m.position.y;m.userData.restZ=m.position.z;
-  const depth=pistol?.07:kind==='marksman'?.11:.13,height=kind==='smg'?.23:kind==='marksman'?.13:.2;
-  profile(m,[[-depth/2,height/2],[depth/2,height/2],[depth/2+.025,-height/2],[-depth/2+.04,-height/2]],pistol?.055:.065,p.steel);
-  for(const x of [-.034,.034])for(let i=0;i<3;i++)part(m,[.003,height*.7,.009],[x,-.01,-depth*.25+i*depth*.24],p.black,.001);
-  part(m,[.077,.015,depth+.025],[0,-height/2,depth*.12],p.black);g.add(m);
+  const m=new THREE.Group();m.name='magazine';const pistol=kind==='pistol';m.position.set(0,pistol?-.17:-.14,pistol?.056:-.15);m.userData.restY=m.position.y;m.userData.restZ=m.position.z;
+  const depth=pistol?.043:kind==='marksman'?.11:.13,height=kind==='smg'?.23:kind==='marksman'?.13:.2;
+  if(pistol)profile(m,[[-.020,.10],[.020,.10],[.078,-.10],[.030,-.10]],.055,p.steel);
+  else profile(m,[[-depth/2,height/2],[depth/2,height/2],[depth/2+.025,-height/2],[-depth/2+.04,-height/2]],.065,p.steel);
+  if(!pistol)for(const x of [-.034,.034])for(let i=0;i<3;i++)part(m,[.003,height*.7,.009],[x,-.01,-depth*.25+i*depth*.24],p.black,.001);
+  part(m,[.077,.015,depth+.025],[0,-height/2,pistol?.054:depth*.12],p.black);g.add(m);
 }
 function barrel(g:THREE.Object3D,p:Finish,start:number,end:number,r=.018){
   cylinder(g,r,Math.abs(start-end),[0,.035,(start+end)/2],p.steel);
@@ -67,7 +74,7 @@ function rifle(art:WorldArt,g:THREE.Group,p:Finish){
   for(let i=0;i<9;i++){part(g,[.108,.013,.014],[0,.075,-.30-i*.027],p.steel,.002);for(const x of [-.052,.052])part(g,[.003,.028,.015],[x,.021,-.32-i*.025],p.black,.001);}
   part(g,[.003,.032,.09],[.046,.019,-.028],p.black);part(g,[.015,.012,.042],[.053,.009,-.004],p.edge);
   for(const z of [.075,-.07,-.20])screw(g,.045,-.025,z,p);
-  trigger(g,p);magazine(g,p,'rifle');barrel(g,p,-.53,MUZZLE_Z.rifle);sights(g,p,-.57,.075);
+  trigger(g,p);magazine(g,p,'rifle');barrel(g,p,-.53,MUZZLE_Z.rifle);part(g,[.027,.051,.025],[0,.068,-.57],p.black);sights(g,p,-.57,.075);
   label(art,g,'5.56 × 45',[0,.078,-.13],.10,.023);
 }
 function pistol(art:WorldArt,g:THREE.Group,p:Finish){
@@ -188,42 +195,57 @@ function deagle(art:WorldArt,g:THREE.Group,p:Finish){
   part(g,[.085,.06,.13],[0,.037,-.395],p.chrome,.005);barrel(g,p,-.35,MUZZLE_Z.deagle,.024);sights(slide,p,-.325,.05,.11);
   part(slide,[.061,.003,.08],[0,.112,-.12],p.recess);part(slide,[.052,.003,.067],[0,.114,-.12],p.steel);label(art,slide,'.50 AE',[0,.114,-.235],.10,.02);
 }
-function knife(g:THREE.Group,p:Finish,view:boolean){
+function knife(art:WorldArt,g:THREE.Group,p:Finish,view:boolean){
   if(view)g.rotation.set(.35,.9,-.12);
   profile(g,[[.125,.024],[-.075,.024],[-.075,-.025],[.125,-.025]],.058,p.polymer);
   for(let i=0;i<8;i++)part(g,[.063,.057,.009],[0,0,-.06+i*.023],p.rubber,.003);
   part(g,[.145,.023,.032],[0,0,-.092],p.steel);part(g,[.067,.059,.018],[0,0,.132],p.steel);
   for(const z of [-.015,.086])screw(g,0,.03,z,p,'y');
   const shape=new THREE.Shape();shape.moveTo(-.033,0);shape.lineTo(.038,0);shape.lineTo(.035,.23);shape.lineTo(.005,.39);shape.lineTo(-.029,.30);shape.closePath();
-  const blade=new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:.008,bevelEnabled:true,bevelSize:.008,bevelThickness:.003,bevelSegments:3,steps:1}),p.blade);blade.rotation.x=-Math.PI/2;blade.position.set(0,0,-.11);g.add(blade);
-  // A shallow darker fuller and separate spine make the bevel readable in daylight.
-  part(g,[.015,.002,.19],[0,.013,-.225],p.steel,.003);
+  const blade=new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:.008,bevelEnabled:true,bevelSize:.008,bevelThickness:.003,bevelSegments:3,steps:1}),paint(art,'blade'));
+  const {position,uv}=blade.geometry.attributes;
+  for(let i=0;i<position.count;i++)uv.setXY(i,(position.getX(i)+.041)/.087,position.getY(i)/.4);
+  blade.rotation.x=-Math.PI/2;blade.position.set(0,0,-.11);g.add(blade);
+  for(const z of [-.071,.116])part(g,[.065,.058,.006],[0,0,z],p.brass,.002);
   for(let i=0;i<6;i++)part(g,[.011,.018,.01],[-.029,.003,-.13-i*.019],p.edge,.002);
 }
 function grenade(art:WorldArt,g:THREE.Group,p:Finish){
-  const shell=new THREE.Mesh(new THREE.SphereGeometry(.077,32,24),p.olive);shell.scale.y=1.18;shell.position.y=.015;g.add(shell);
+  const shell=new THREE.Mesh(new THREE.SphereGeometry(.077,32,24),paint(art,'shell'));shell.scale.y=1.18;shell.position.y=.015;g.add(shell);
   for(const y of [-.025,.023,.064]){const r=Math.sqrt(Math.max(.001,.077**2-((y-.015)/1.18)**2));ring(g,r,.0022,[0,y,0],p.black,'y');}
   cylinder(g,.026,.032,[0,.113,0],p.steel,'y');
-  const spoon=new THREE.Group();spoon.name='grenade-lever';g.add(spoon);part(spoon,[.023,.011,.105],[.013,.135,.025],p.steel);const lever=part(spoon,[.018,.14,.023],[.072,.07,.027],p.steel);lever.rotation.z=.13;
+  const spoon=new THREE.Group();spoon.name='grenade-lever';g.add(spoon);part(spoon,[.084,.011,.027],[.028,.135,.027],p.steel);const lever=part(spoon,[.018,.14,.023],[.072,.07,.027],p.steel);lever.rotation.z=.13;
   const pin=new THREE.Group();pin.name='grenade-pin';pin.position.set(-.043,.138,.012);pin.userData.restPosition=pin.position.clone();g.add(pin);ring(pin,.032,.004,[0,0,0],p.edge);cylinder(pin,.005,.065,[.029,-.005,.001],p.edge,'x');ring(g,.064,.005,[0,.064,0],p.brass,'y');
-  label(art,g,'FRAG',[0,.035,.075],.07,.019,0,'#d0bb70');label(art,g,'HE  /  M67',[0,.012,.078],.075,.015,0,'#d0bb70');
 }
 function bomb(art:WorldArt,g:THREE.Group,p:Finish){
-  for(const x of [-.13,0,.13]){part(g,[.119,.16,.27],[x,-.018,0],p.olive,.012);part(g,[.122,.045,.274],[x,-.022,0],p.rubber,.003);}
+  for(const x of [-.13,0,.13]){part(g,[.119,.16,.27],[x,-.018,0],p.olive,.012);part(g,[.122,.045,.274],[x,-.022,0],paint(art,'webbing'),.003);}
   part(g,[.34,.027,.23],[0,.086,0],p.black);part(g,[.14,.018,.067],[-.075,.112,-.065],p.polymer);
-  const screen=part(g,[.125,.004,.051],[-.075,.124,-.065],art.material('#638d6b',{emissive:'#3b613f',emissiveIntensity:.6}));screen.name='bombScreen';
-  label(art,g,'00:40',[-.075,.127,-.065],.105,.033,-Math.PI/2,'#d2e6ba');
-  for(let row=0;row<4;row++)for(let col=0;col<3;col++){const x=.027+col*.035,z=-.078+row*.034;part(g,[.025,.014,.024],[x,.113,z],p.rubber,.003);label(art,g,String((row*3+col+1)%10),[x,.122,z],.016,.015);}
-  const wireRed=art.material('#9a3c2c',{roughness:.7}),wireBlue=art.material('#315565',{roughness:.7});
+  // Bake the display graphics into the face. The indicator still flashes independently.
+  const screen=part(g,[.125,.004,.051],[-.075,.124,-.065],paint(art,'display'));screen.name='bombScreen';
+  part(g,[.117,.016,.144],[.068,.106,-.026],p.steel);
+  part(g,[.106,.009,.134],[.068,.117,-.026],paint(art,'keys'),.002);
+  part(g,[.128,.012,.04],[-.075,.105,.008],paint(art,'webbing'));
+  const {wireRed,wireBlue}=p;
   cable(g,[[-.16,.092,.07],[-.20,.12,.09],[-.13,.15,.11],[.02,.12,.08]],wireRed);
   cable(g,[[-.14,.092,.08],[-.17,.14,.12],[-.05,.16,.13],[.12,.11,.07]],wireBlue);
   for(const x of [-.155,.155])for(const z of [-.098,.098])screw(g,x,.102,z,p,'y');
-  const led=new THREE.Mesh(new THREE.SphereGeometry(.009,12,10),art.material('#f34a25',{emissive:'#ff3010',emissiveIntensity:2}));led.name='bombLight';led.position.set(-.15,.12,.045);g.add(led);
+  const led=new THREE.Mesh(new THREE.SphereGeometry(.009,12,10),p.indicator);led.name='bombLight';led.position.set(-.15,.12,.045);g.add(led);
 }
 export function equipmentModel(art:WorldArt,kind:Equipment,viewmodel=true,heldByAvatar=false,avatar:AvatarId='operator'){
-  const g=new THREE.Group(),p=palette(art);
-  switch(kind){case 'rifle':rifle(art,g,p);break;case 'pistol':pistol(art,g,p);break;case 'smg':smg(art,g,p);break;case 'marksman':sniper(art,g,p);break;case 'ak47':ak47(art,g,p);break;case 'm4a1s':suppressedRifle(art,g,p);break;case 'p90':p90(art,g,p);break;case 'scar':scar(art,g,p);break;case 'm249':m249(art,g,p);break;case 'deagle':deagle(art,g,p);break;case 'knife':knife(g,p,viewmodel);break;case 'grenade':grenade(art,g,p);break;case 'bomb':bomb(art,g,p);break;}
-  if(isGun(kind)){addGunDetails(art,g,kind,p);if(['ak47','m4a1s','p90','scar','m249','deagle'].includes(kind))batchWeaponBody(g);}
+  const g=new THREE.Group(),base=palette(art),p=isGun(kind)?gunFinishes(art,base):base;
+  switch(kind){case 'rifle':rifle(art,g,p);break;case 'pistol':pistol(art,g,p);break;case 'smg':smg(art,g,p);break;case 'marksman':sniper(art,g,p);break;case 'ak47':ak47(art,g,p);break;case 'm4a1s':suppressedRifle(art,g,p);break;case 'p90':p90(art,g,p);break;case 'scar':scar(art,g,p);break;case 'm249':m249(art,g,p);break;case 'deagle':deagle(art,g,p);break;case 'knife':knife(art,g,p,viewmodel);break;case 'grenade':grenade(art,g,p);break;case 'bomb':bomb(art,g,p);break;}
+  if(isGun(kind))addGunDetails(art,g,kind,p);
+  const white=new THREE.Color();
+  g.traverse(o=>{
+    if(!(o instanceof THREE.Mesh))return;
+    const tile=o.material.userData.finishTile;
+    if(tile!==undefined){
+      const marked=o.parent===g||o.parent?.name==='slide'||tile===2||tile===7;
+      mapFinish(o.geometry,tile,marked);
+    }
+    if(o.material.vertexColors&&!o.geometry.attributes.color)
+      shadePanel(o.geometry,white,o.material.metalness>.45);
+  });
+  batchWeaponBody(g);
   g.traverse(o=>{if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true;}});
   return viewmodel||heldByAvatar?addHands(art,g,kind,heldByAvatar,avatar):g;
 }
