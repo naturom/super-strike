@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {CAVERNS,CAVE_PATCHES,CAVE_EDGES,CAVE_ARCHES,CAVE_ROOTS,CAVE_COLUMNS,CAVE_WATER,caveFloor,caveCeiling,type Vec3} from '@sirocco/shared';
-import {solidGeometry} from './map-geometry';
+import {weatherRock,rippledWater} from './terrain-detail';
 import {islandSiteSign} from './island-site-sign';
 import type {WorldArt} from './world';
 
@@ -14,30 +14,7 @@ function geometry(triangles:Vec3[][],tint:string,smooth=true){
 /** The complete shell is drawn once per surface; shared edges are never covered by duplicate decals. */
 export function buildCaverns(art:WorldArt){
  const root=new THREE.Group();root.name='Sunken Caverns';const time={value:0};root.userData.jungleTime=time;
- const rock=art.material('#ffffff',{vertexColors:true,map:art.stone.map,roughness:.91,side:THREE.DoubleSide});
- rock.onBeforeCompile=shader=>{
-  shader.vertexShader='varying vec3 cavePosition;\n'+shader.vertexShader;
-  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ncavePosition = position;');
-  shader.fragmentShader=`varying vec3 cavePosition;
-   float caveHash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
-   float caveNoise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(caveHash(i),caveHash(i+vec3(1,0,0)),f.x),mix(caveHash(i+vec3(0,1,0)),caveHash(i+vec3(1,1,0)),f.x),f.y),mix(mix(caveHash(i+vec3(0,0,1)),caveHash(i+vec3(1,0,1)),f.x),mix(caveHash(i+vec3(0,1,1)),caveHash(i+vec3(1,1,1)),f.x),f.y),f.z);}
-  `+shader.fragmentShader;
-  shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
-   vec3 faceNormal = abs(normalize(cross(dFdx(cavePosition),dFdy(cavePosition))));
-   vec3 weights = pow(faceNormal,vec3(4.0));weights /= max(.001,weights.x+weights.y+weights.z);
-   vec4 rockTexel = texture2D(map,cavePosition.yz*.32)*weights.x + texture2D(map,cavePosition.xz*.32)*weights.y + texture2D(map,cavePosition.xy*.32)*weights.z;
-   diffuseColor *= rockTexel;
-  `);
-  shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-   float broad = caveNoise(cavePosition * .27);
-   float grain = caveNoise(cavePosition * 2.3);
-   float strata = sin(cavePosition.y * 9.0 + broad * 5.0 + sin(cavePosition.x * .17 + cavePosition.z * .12)) * .045;
-   diffuseColor.rgb *= .76 + broad * .34 + grain * .13 + strata;
-   float damp = (1.0 - smoothstep(-.6,.45,cavePosition.y)) * smoothstep(7.0,12.0,cavePosition.z);
-   diffuseColor.rgb = mix(diffuseColor.rgb,diffuseColor.rgb * vec3(.52,.69,.64),damp * .65);
-  `);
- };
- rock.customProgramCacheKey=()=> 'cavern-rock-v1';
+ const rock=weatherRock(art,art.material('#ffffff',{vertexColors:true,map:art.stone.map,roughness:.87,side:THREE.DoubleSide}),true);
  rock.userData.caveSection=true;
  const roof=rock.clone();roof.onBeforeCompile=rock.onBeforeCompile;roof.customProgramCacheKey=rock.customProgramCacheKey;roof.userData.caveRoof=true;art.materials.push(roof);
  const floor:Vec3[][]=[],ceiling:Vec3[][]=[],walls:Vec3[][]=[],waterFaces:Vec3[][]=[];
@@ -51,23 +28,67 @@ export function buildCaverns(art:WorldArt){
  function mesh(g:THREE.BufferGeometry,m:THREE.Material,name:string,shadow=true){const o=new THREE.Mesh(g,m);o.name=name;o.castShadow=shadow;o.receiveShadow=true;root.add(o);return o;}
  for(const patch of CAVE_ROOTS)floor.push(patch.points.map(([x,z],i)=>({x,y:patch.floor[i],z})));
  for(const arch of CAVE_ARCHES)ceiling.push(arch.points.map(([x,z],i)=>({x,y:arch.floor[i],z})));
- mesh(geometry(floor,'#9c9583'),rock,'Cave floor',false);mesh(geometry(ceiling,'#8b8779'),roof,'Cave roof');mesh(geometry(walls,'#a19c8b'),rock,'Continuous cave walls');
- for(const column of CAVE_COLUMNS){const g=solidGeometry(column),c=g.attributes.position,colors:number[]=[];const tint=new THREE.Color('#aaa18b');for(let i=0;i<c.count;i++)colors.push(tint.r,tint.g,tint.b);g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));mesh(g,rock,'Limestone column');}
- const water=art.material('#17686c',{roughness:.19,metalness:.28,transparent:true,opacity:.66,depthWrite:false,side:THREE.DoubleSide});water.userData.noRaycast=true;
- water.onBeforeCompile=shader=>{shader.uniforms.caveTime=time;shader.vertexShader='varying vec3 caveWaterPosition;\n'+shader.vertexShader;shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ncaveWaterPosition = position;');shader.fragmentShader='varying vec3 caveWaterPosition;\nuniform float caveTime;\n'+shader.fragmentShader;shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-  normal.x += sin(caveWaterPosition.x * 2.2 + caveWaterPosition.z * .9 + caveTime * .8) * .028;
-  normal.z += cos(caveWaterPosition.z * 1.7 - caveTime * .7) * .028;normal = normalize(normal);
- `);};water.customProgramCacheKey=()=> 'cavern-water-v1';mesh(geometry(waterFaces,'#ffffff'),water,'Flooded passage water',false);
- const mineral=art.material('#9b9985',{map:art.stone.map,roughness:.9}),warm=art.material('#fff1bc',{emissive:'#ffc16c',emissiveIntensity:2}),cool=art.material('#b3e4df',{emissive:'#63c5ca',emissiveIntensity:1.5});
+ mesh(geometry(floor,'#a5a79f'),rock,'Cave floor',false);mesh(geometry(ceiling,'#9c9e98'),roof,'Cave roof');mesh(geometry(walls,'#aaada7'),rock,'Continuous cave walls');
+ // Long calcite flutes merge into the shared flowstone roots and vaults.
+ // Subdivide each collision edge, limiting the surface relief to 6 cm.
+ for(const column of CAVE_COLUMNS){
+  const rim=column.polygon!,shell:Vec3[][]=[],rings:Vec3[][]=[];
+  for(const t of [0,.12,.28,.47,.66,.82,1]){
+   const ring:Vec3[]=[];
+   for(const [i,a] of rim.entries()){
+    const b=rim[(i+1)%rim.length];
+    for(let j=0;j<4;j++){
+     const x=a[0]+(b[0]-a[0])*j/4,z=a[1]+(b[1]-a[1])*j/4;
+     const r=Math.hypot(x-column.x,z-column.z);
+     const ridge=(.037*Math.sin(21*i+4*j+t*2)+.022*Math.sin(3*j+t*16))*Math.sin(t*Math.PI);
+     ring.push({x:x+(x-column.x)*ridge/r,z:z+(z-column.z)*ridge/r,y:column.y+column.h*(t-.5)});
+    }
+   }
+   rings.push(ring);
+  }
+  for(let k=1;k<rings.length;k++){
+   const a=rings[k-1],b=rings[k];
+   for(let i=0;i<a.length;i++){
+    const j=(i+1)%a.length;
+    shell.push([a[i],b[i],a[j]],[b[i],b[j],a[j]]);
+   }
+  }
+  mesh(geometry(shell,'#b8b8ab'),rock,'Limestone column');
+ }
+ const water=rippledWater(art,art.material('#0d5960',{roughness:.21,metalness:.18,transparent:true,opacity:.73,depthWrite:false,side:THREE.DoubleSide}),time,false);
+ water.forceSinglePass=true;
+ mesh(geometry(waterFaces,'#ffffff'),water,'Flooded passage water',false);
+ const mineral=weatherRock(art,art.material('#c5c3b8',{map:art.stone.map,roughness:.78}),true);
+ const warm=art.material('#fff1bc',{emissive:'#ffc16c',emissiveIntensity:2}),cool=art.material('#b3e4df',{emissive:'#63c5ca',emissiveIntensity:1.5});
  mineral.userData.caveRoof=true;
- // Hanging formations are rooted in the ceiling and kept well above every walking route.
- for(let i=0;i<CAVE_EDGES.length;i+=3){const {a,b}=CAVE_EDGES[i],x=(a[0]+b[0])/2,z=(a[1]+b[1])/2,top=caveCeiling(x,z),bottom=caveFloor(x,z),length=.55+(Math.sin(i*14.1)*.5+.5)*1.25;if(top-bottom<4.8)continue;const o=mesh(new THREE.ConeGeometry(.22+(i%4)*.075,length,7),mineral,'Ceiling stalactite');o.rotation.z=Math.PI;o.position.set(x,top-length/2+.015,z);}
+ // Anchor each cluster to the actual underside of an arch. Old cones on the
+ // outer edge of the ceiling were almost entirely hidden inside the vault.
+ for(const [i,arch] of CAVE_ARCHES.entries()){
+  if(i%5!==0)continue;
+  const [a,b,c]=arch.points;
+  if(Math.hypot(a[0]-b[0],a[1]-b[1])<.55)continue;
+  for(let k=0;k<3;k++){
+   const u=.18+.19*k,v=.16+.07*Math.sin(i+k),w=1-u-v;
+   const x=a[0]*u+b[0]*v+c[0]*w,z=a[1]*u+b[1]*v+c[1]*w;
+   const top=arch.floor[0]*u+arch.floor[1]*v+arch.floor[2]*w;
+   const h=Math.min(top-caveFloor(x,z)-2.85,(.48+.34*Math.cos(i*13+k*4))*(k===1?1.8:1));
+   if(h<.24)continue;
+   const r=.09+.13*h;
+   const profile=[[0,0],[.36,.58],[1,1.03],[1.24,1.2]].map(([radius,y])=>new THREE.Vector2(radius*r,h*y));
+   const stalactite=mesh(new THREE.LatheGeometry(profile,5),mineral,'Dripstone',false);
+   stalactite.position.set(x,top-h,z);stalactite.rotation.y=i+k;
+  }
+ }
  // Expedition lamps guide the route. Six shadowless lights also illuminate moving players.
  const lamps=[[-38,-4,1],[-22,-15,0],[8,-17,1],[38,4,0],[-20,17,1],[20,16,0],[0,-6,1],[0,10,0]];
  for(const [i,[x,z,tone]] of lamps.entries()){
   const y=caveFloor(x,z),glow=tone?warm:cool;
   art.cylinder(root,.18,.23,.10,art.metal,x,y+.05,z);art.cylinder(root,.075,.075,.42,glow,x,y+.31,z);art.cylinder(root,.15,.15,.06,art.metal,x,y+.55,z);
-  if(i<6){const light=new THREE.PointLight(tone?'#ffce91':'#96d9df',85,23,2);light.position.set(x,y+1.5,z);root.add(light);}
+  for(let j=0;j<4;j++){
+   const angle=j*Math.PI/2+.45;
+   art.cylinder(root,.009,.009,.43,art.metal,x+.112*Math.cos(angle),y+.31,z+.112*Math.sin(angle));
+  }
+  if(i<6){const light=new THREE.PointLight(tone?'#ffce91':'#78dfe6',71,24,2);light.position.set(x,y+1.5,z);root.add(light);}
  }
  // Small mineral seams are embedded in walls rather than floating in walking space.
  const crystal=art.material('#4d918c',{emissive:'#276b6b',emissiveIntensity:.45,metalness:.15,roughness:.45});

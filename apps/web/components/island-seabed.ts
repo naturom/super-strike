@@ -9,7 +9,7 @@ export function islandSeabedGeometry(){
   const corners=b.polygon!.map(([x,z])=>{
    const key=`${x.toFixed(6)},${z.toFixed(6)}`;let id=vertices.get(key);
    if(id===undefined){
-    id=positions.length/3;vertices.set(key,id);const y=solidTop(b,{x,z});positions.push(x,y,z);uv.push(x/9,z/9);
+    id=positions.length/3;vertices.set(key,id);const y=solidTop(b,{x,z});positions.push(x,y,z);uv.push(x/2.27,z/2.27);
     const wet=Math.max(0,Math.min(1,y/ISLAND_WATER.bed)),color=sand.clone().lerp(deep,wet).multiplyScalar(.92+.08*Math.sin(x*.23)*Math.cos(z*.19));colors.push(color.r,color.g,color.b);
    }
    return id;
